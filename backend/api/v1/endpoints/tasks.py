@@ -6,7 +6,9 @@ from datetime import datetime, timezone, timedelta
 import os
 import uuid
 from sqlalchemy import select, update, func, or_, exists, distinct
-from sqlalchemy.exc import IntegrityError
+from contextlib import asynccontextmanager
+from typing import Literal
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import selectinload
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, File, UploadFile, Form
 
@@ -41,6 +43,8 @@ from backend.schemas.task import (
     TaskChecklistItemUpdate,
     TaskChecklistItemOut,
     TaskChecklistSummary,
+    LinkedTaskSummary,
+    TaskParentLink,
 )
 from backend.schemas.task_label import TaskLabelOut, TaskLabelCreate, TaskLabelUpdate
 from backend.models.user import User
@@ -364,7 +368,7 @@ def _task_assignees_out(task: Task) -> list[TaskAssigneeOut]:
     ]
 
 
-def _task_to_out(task: Task, unread_count: int = 0) -> dict:
+def _task_to_out(task: Task, unread_count: int = 0, linked_count: int = 0) -> dict:
     color = _user_color(task.assigned_user)
     if color is None:
         idx = ((task.assigned_to_user_id or 1) - 1) % len(EMPLOYEE_COLORS)
@@ -435,18 +439,136 @@ def _task_to_out(task: Task, unread_count: int = 0) -> dict:
         "labels": [TaskLabelOut.model_validate(l) for l in labels],
         "participants": participants_data,
         "attachments": attachments_data,
+        # Linked tasks: only the flag here. The main task's id is withheld because
+        # the viewer may not be allowed to see it; get_task fills it when they are.
+        "is_linked": getattr(task, "parent_task_id", None) is not None,
+        "parent_task_id": None,
+        "linked_tasks_count": linked_count,
     }
 
 
-async def _tasks_to_out_with_unread(db, user_id: int, tasks: list[Task]) -> list[dict]:
-    """Serialize task cards with each task's unread chat-message count for ``user_id``.
+async def _tasks_to_out_with_unread(db, user, tasks: list[Task]) -> list[dict]:
+    """Serialize task cards with each task's unread chat-message count for ``user``
+    and the number of its linked tasks ``user`` may see.
 
-    Resolves the "how many unread replies for me" signal in a single query via
-    ``_unread_message_counts`` (based on the read-receipt ``last_read_at``) and
-    applies it per task. Shared by every list endpoint that renders cards (DRY).
+    Each signal is resolved in a single query for the whole list
+    (``_unread_message_counts`` and ``TaskRepository.linked_counts``) and applied
+    per task. Shared by every list endpoint that renders cards (DRY).
     """
-    counts = await _unread_message_counts(db, user_id, [task.id for task in tasks])
-    return [_task_to_out(task, counts.get(task.id, 0)) for task in tasks]
+    task_ids = [task.id for task in tasks]
+    counts = await _unread_message_counts(db, user.id, task_ids)
+    linked = await TaskRepository(db).linked_counts(
+        task_ids, None if user.role == "Admin" else user.id
+    )
+    return [_task_to_out(task, counts.get(task.id, 0), linked.get(task.id, 0)) for task in tasks]
+
+
+# ── Linked tasks (משימות מקושרות) ─────────────────────────────────────────────
+# One level only; regular (general) tasks only; every task stays independent.
+# Link changes follow the locking protocol documented in TaskRepository.
+
+# PostgreSQL SQLSTATEs of a lock conflict: deadlock_detected, serialization_failure,
+# lock_not_available. The transaction is aborted; nothing of it is kept.
+_LOCK_CONFLICT_SQLSTATES = {"40P01", "40001", "55P03"}
+_LOCK_CONFLICT_DETAIL = "המשימה עודכנה במקביל. יש לרענן ולנסות שוב"
+
+
+def _is_lock_conflict(exc: DBAPIError) -> bool:
+    orig = getattr(exc, "orig", None)
+    for candidate in (orig, getattr(orig, "__cause__", None)):
+        if getattr(candidate, "sqlstate", None) in _LOCK_CONFLICT_SQLSTATES:
+            return True
+    return False
+
+
+@asynccontextmanager
+async def _lock_conflicts_as_409():
+    """Translate a PostgreSQL deadlock / lock conflict into 409 "try again".
+
+    Only a request that would be rejected anyway can deadlock (e.g. X→P racing
+    P→X); PostgreSQL aborts one of them and get_db rolls its transaction back.
+    """
+    try:
+        yield
+    except DBAPIError as exc:
+        if _is_lock_conflict(exc):
+            raise HTTPException(status_code=409, detail=_LOCK_CONFLICT_DETAIL) from exc
+        raise
+
+
+def _can_delete_task(task: Task, user) -> bool:
+    """The existing delete rule: Admin or any assignee (not merely the creator)."""
+    return user.role == "Admin" or _is_task_assignee(task, user.id)
+
+
+def _can_unlink(user) -> bool:
+    """Only an Admin may unlink a task from its main task (assignees may not)."""
+    return user.role == "Admin"
+
+
+def _linked_summary(task: Task, can_unlink: bool = False) -> LinkedTaskSummary:
+    return LinkedTaskSummary(
+        id=task.id,
+        title=task.title,
+        status=task.status or TaskStatus.PENDING,
+        event_type=task.event_type or EventType.TASK,
+        start_time=task.start_time,
+        end_time=task.end_time,
+        is_archived=bool(task.is_archived),
+        assignees=_task_assignees_out(task),
+        can_unlink=can_unlink,
+    )
+
+
+def _ensure_can_be_parent(parent: Task) -> None:
+    """Checks on a (locked) would-be main task."""
+    if parent.parent_task_id is not None:
+        raise HTTPException(status_code=409, detail="משימה מקושרת אינה יכולה לשמש כמשימה ראשית")
+    if parent.is_archived:
+        raise HTTPException(status_code=409, detail="לא ניתן לקשר משימות למשימה שנמצאת בארכיון")
+
+
+async def _lock_parent_for_new_link(repo: TaskRepository, parent_task_id: int, user) -> Task:
+    """Lock the main task a new linked task will join, and validate it.
+
+    A main task the user may not see answers 404 (its existence is not revealed).
+    """
+    parent = await repo.lock_task(parent_task_id)
+    if parent is None or not _can_access_task(parent, user):
+        raise HTTPException(status_code=404, detail="המשימה הראשית לא נמצאה")
+    if not _can_manage_task(parent, user):
+        raise HTTPException(status_code=403, detail="אין לך הרשאה לקשר משימות למשימה זו")
+    _ensure_can_be_parent(parent)
+    return parent
+
+
+async def _add_link_details(db, out: dict, task: Task, user) -> None:
+    """Fill the details-only linked-task fields of ``out``, filtered by permission.
+
+    Nothing about a task the viewer may not see is returned — no title, no id, no
+    count. A hidden main task shows only as ``is_linked``.
+    """
+    repo = TaskRepository(db)
+    if task.parent_task_id is not None:
+        parent = await repo.get_brief(task.parent_task_id)
+        if parent is not None and _can_access_task(parent, user):
+            out["parent_task_id"] = parent.id
+            out["parent_task"] = _linked_summary(parent)
+            out["can_unlink"] = _can_unlink(user)
+        out["linked_tasks"] = []
+        out["linked_tasks_count"] = 0
+        return
+    visible = [t for t in await repo.list_linked(task.id) if _can_access_task(t, user)]
+    can_manage = _can_manage_task(task, user)
+    out["linked_tasks"] = [_linked_summary(t, can_unlink=_can_unlink(user)) for t in visible]
+    out["can_add_linked"] = can_manage and not task.is_archived
+    out["linked_tasks_count"] = len(visible)
+
+
+async def _task_detail_out(db, task: Task, user) -> dict:
+    out = _task_to_out(task)
+    await _add_link_details(db, out, task, user)
+    return out
 
 
 @router.get("/", response_model=list[TaskOut])
@@ -466,7 +588,7 @@ async def list_tasks(
         tasks = await repo.list(for_user_id=user.id, start=start_naive, end=end_naive, include_archived=include_archived)
     else:
         tasks = await repo.list(assigned_to_user_id=assigned_to_user_id, start=start_naive, end=end_naive, include_archived=include_archived)
-    return await _tasks_to_out_with_unread(db, user.id, tasks)
+    return await _tasks_to_out_with_unread(db, user, tasks)
 
 
 @router.get("/labels", response_model=list[TaskLabelOut])
@@ -571,7 +693,7 @@ async def list_archived_tasks(
         tasks = await repo.list_archived(
             date_from=date_from_naive, date_to=date_to_naive, assigned_to_user_id=assigned_to_user_id
         )
-    return await _tasks_to_out_with_unread(db, user.id, tasks)
+    return await _tasks_to_out_with_unread(db, user, tasks)
 
 
 @router.get("/super", response_model=list[TaskOut])
@@ -589,7 +711,7 @@ async def list_super_tasks(db: DBSessionDep, user=Depends(get_current_user)):
         return []
     repo = TaskRepository(db)
     tasks = await repo.list_super_tasks()
-    return await _tasks_to_out_with_unread(db, user.id, tasks)
+    return await _tasks_to_out_with_unread(db, user, tasks)
 
 
 @router.get("/backlog", response_model=list[TaskOut])
@@ -604,7 +726,103 @@ async def list_backlog_tasks(
         tasks = await repo.list_backlog(for_user_id=user.id)
     else:
         tasks = await repo.list_backlog(assigned_to_user_id=assigned_to_user_id)
-    return await _tasks_to_out_with_unread(db, user.id, tasks)
+    return await _tasks_to_out_with_unread(db, user, tasks)
+
+
+@router.get("/{task_id}/link-candidates", response_model=list[LinkedTaskSummary])
+async def list_link_candidates(
+        task_id: int,
+        db: DBSessionDep,
+        user=Depends(get_current_user),
+        q: str | None = Query(None, max_length=255, description="Title search"),
+):
+    """Existing tasks the user may link under main task ``task_id`` (max 20).
+
+    Candidates are regular, not archived, not linked, without linked tasks of
+    their own, and managed by the user (Admin, an assignee or the creator).
+    """
+    repo = TaskRepository(db)
+    parent = await repo.get_brief(task_id)
+    if parent is None or not _can_access_task(parent, user):
+        raise HTTPException(status_code=404, detail="Task not found")
+    if not _can_manage_task(parent, user):
+        raise HTTPException(status_code=403, detail="אין לך הרשאה לקשר משימות למשימה זו")
+    _ensure_can_be_parent(parent)
+    candidates = await repo.search_link_candidates(
+        None if user.role == "Admin" else user.id, exclude_id=task_id, q=q
+    )
+    return [_linked_summary(t) for t in candidates]
+
+
+@router.put("/{task_id}/parent", response_model=TaskOut)
+async def link_task_to_parent(
+        task_id: int,
+        data: TaskParentLink,
+        db: DBSessionDep,
+        user=Depends(get_current_user),
+):
+    """Link existing task ``task_id`` under main task ``data.parent_task_id``.
+
+    Requires managing BOTH tasks. Both rows are locked (id order) and every rule
+    is checked after the lock, so concurrent requests cannot build a second level.
+    """
+    parent_id = data.parent_task_id
+    if parent_id == task_id:
+        raise HTTPException(status_code=400, detail="משימה אינה יכולה להיות מקושרת לעצמה")
+    repo = TaskRepository(db)
+    async with _lock_conflicts_as_409():
+        locked = await repo.lock_pair(task_id, parent_id)
+        task, parent = locked.get(task_id), locked.get(parent_id)
+        if task is None or not _can_access_task(task, user):
+            raise HTTPException(status_code=404, detail="Task not found")
+        if parent is None or not _can_access_task(parent, user):
+            raise HTTPException(status_code=404, detail="המשימה הראשית לא נמצאה")
+        if not (_can_manage_task(task, user) and _can_manage_task(parent, user)):
+            raise HTTPException(status_code=403, detail="אין לך הרשאה לקשר בין המשימות האלה")
+        if task.parent_task_id is not None:
+            raise HTTPException(status_code=409, detail="המשימה כבר מקושרת למשימה ראשית. יש לנתק אותה קודם")
+        if task.is_archived:
+            raise HTTPException(status_code=409, detail="לא ניתן לקשר משימה שנמצאת בארכיון")
+        _ensure_can_be_parent(parent)
+        # A new linked task under `task` would need task's lock, which we hold.
+        if await repo.has_linked(task.id):
+            raise HTTPException(status_code=409, detail="למשימה זו יש משימות מקושרות ולכן לא ניתן לקשר אותה")
+        task.parent_task_id = parent.id
+        await db.flush()
+    return await _task_detail_out(db, task, user)
+
+
+@router.delete("/{task_id}/parent", response_model=TaskOut)
+async def unlink_task_from_parent(
+        task_id: int,
+        db: DBSessionDep,
+        user=Depends(get_current_user),
+):
+    """Detach linked task ``task_id`` from its main task; neither task is deleted.
+
+    Admin only, even for someone who manages both tasks. (Deleting a main task has
+    its own rule and choice — see ``delete_task``.) Locks the main task first, then the linked task (the protocol's order), and
+    re-checks that the link is unchanged.
+    """
+    repo = TaskRepository(db)
+    task = await repo.get_brief(task_id)
+    if task is None or not _can_access_task(task, user):
+        raise HTTPException(status_code=404, detail="Task not found")
+    if not _can_unlink(user):
+        raise HTTPException(status_code=403, detail="רק מנהל יכול לנתק משימה מהמשימה הראשית שלה")
+    parent_id = task.parent_task_id
+    if parent_id is None:
+        raise HTTPException(status_code=409, detail="המשימה אינה מקושרת למשימה ראשית")
+    async with _lock_conflicts_as_409():
+        parent = await repo.lock_task(parent_id)
+        task = await repo.lock_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if parent is None or task.parent_task_id != parent_id:
+            raise HTTPException(status_code=409, detail=_LOCK_CONFLICT_DETAIL)
+        task.parent_task_id = None
+        await db.flush()
+    return await _task_detail_out(db, task, user)
 
 
 @router.post("/{task_id}/archive", response_model=TaskOut)
@@ -636,7 +854,7 @@ async def archive_task(
     await create_task_archived_notifications(db, task, user, archived_at)
     await repo.update(task)
     updated = await repo.get(task.id)
-    return _task_to_out(updated)
+    return await _task_detail_out(db, updated, user)
 
 
 @router.post("/{task_id}/restore", response_model=TaskOut)
@@ -658,7 +876,7 @@ async def restore_task(
     task.archived_at = None
     await repo.update(task)
     updated = await repo.get(task.id)
-    return _task_to_out(updated)
+    return await _task_detail_out(db, updated, user)
 
 
 # Message previews in a collection task's history keep their original length.
@@ -1053,7 +1271,7 @@ async def get_task(
     # and advance their read-receipt so the unread-message count resets to zero.
     await NotificationRepository(db).mark_task_messages_read(user.id, task_id)
     await _mark_task_chat_read(db, task_id, user.id)
-    out = _task_to_out(task)
+    out = await _task_detail_out(db, task, user)
     checklist_repo = TaskChecklistRepository(db)
     summary = await checklist_repo.get_summary(task_id)
     total = summary["total"]
@@ -1096,6 +1314,15 @@ async def create_task(
     # Super tasks are admin-only (mirrors the update endpoint): a non-admin can
     # never create one, even by sending is_super_task=true directly.
     is_super_task = bool(getattr(data, "is_super_task", False)) and user.role == "Admin"
+    # A linked task locks its main task first (before any write) and validates it
+    # under the lock. It waits on that single lock while holding none, so it
+    # cannot take part in a deadlock. The task, its participants and its
+    # assignment notifications are committed together; only then is the Outlook
+    # event created, so a failed commit never leaves an Outlook event behind.
+    repo = TaskRepository(db)
+    parent = None
+    if data.parent_task_id is not None:
+        parent = await _lock_parent_for_new_link(repo, data.parent_task_id, user)
     task = Task(
         title=data.title,
         # The regular task API only ever creates regular tasks; the kind is never
@@ -1119,6 +1346,7 @@ async def create_task(
         is_backlog=getattr(data, "is_backlog", False),
         apartment_id=getattr(data, "apartment_id", None),
         building_id=getattr(data, "building_id", None),
+        parent_task_id=parent.id if parent is not None else None,
     )
     if initial_status == TaskStatus.COMPLETED:
         task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -1128,7 +1356,6 @@ async def create_task(
     if label_ids:
         label_repo = TaskLabelRepository(db)
         task.labels = await label_repo.get_by_ids(label_ids)
-    repo = TaskRepository(db)
     created = await repo.create(task)
     # Participants are Outlook-style invitees, distinct from true assignees:
     # never invite anyone who is already an assignee (primary or additional).
@@ -1138,13 +1365,6 @@ async def create_task(
         if uid not in assignee_id_set:
             db.add(TaskParticipant(task_id=created.id, user_id=uid, response_status=ParticipantResponse.PENDING))
     await db.flush()
-    try:
-        outlook_id = await create_outlook_event(db, created)
-        if outlook_id:
-            created.outlook_event_id = outlook_id
-            await repo.update(created)
-    except Exception:
-        logger.warning(f"Failed to create Outlook event for task {created.id}", exc_info=True)
     # Assigning `task.assignees` on the new object leaves its `participants`
     # collection in a stale "loaded-empty" state; expire it so the re-fetch's
     # selectinload reflects the participants just written.
@@ -1154,7 +1374,18 @@ async def create_task(
         await create_task_assignment_notifications(db, created, user.id)
     except Exception:
         logger.warning(f"Failed to create notifications for task {created.id}", exc_info=True)
-    return _task_to_out(created)
+    # Commit the task (and release the main task's lock) BEFORE any external call.
+    await db.commit()
+    try:
+        outlook_id = await create_outlook_event(db, created)
+        if outlook_id:
+            created.outlook_event_id = outlook_id
+            await repo.update(created)
+    except Exception:
+        logger.warning(f"Failed to create Outlook event for task {created.id}", exc_info=True)
+    # repo.update's refresh unloads the non-eager relationships: re-fetch.
+    created = await repo.get(created.id)
+    return await _task_detail_out(db, created, user)
 
 
 @router.put("/{task_id}", response_model=TaskOut)
@@ -1314,7 +1545,7 @@ async def update_task(
         # Same transaction as the update (committed at the end of the request);
         # recipients are the assignees / participants as they are after the edit.
         await create_task_date_changed_notifications(db, updated, user, old_date, new_date)
-    return _task_to_out(updated)
+    return await _task_detail_out(db, updated, user)
 
 
 @router.post("/{task_id}/acknowledge", response_model=TaskOut)
@@ -1336,7 +1567,7 @@ async def acknowledge_task(
     task.assignee_acknowledged_at = datetime.now(timezone.utc).replace(tzinfo=None)
     await db.flush()
     updated = await repo.get(task_id)
-    return _task_to_out(updated)
+    return await _task_detail_out(db, updated, user)
 
 
 @router.post("/{task_id}/remind")
@@ -1383,7 +1614,7 @@ async def respond_to_invitation(
     await db.flush()
     await db.refresh(my_part)
     updated = await repo.get(task_id)
-    return _task_to_out(updated)
+    return await _task_detail_out(db, updated, user)
 
 
 @router.delete("/{task_id}", status_code=204)
@@ -1391,6 +1622,9 @@ async def delete_task(
         task_id: int,
         db: DBSessionDep,
         user=Depends(get_current_user),
+        linked: Literal["delete", "detach"] | None = Query(
+            None, description="Main task with linked tasks: delete them too, or detach them"
+        ),
 ):
     """Delete a task or meeting.
 
@@ -1399,21 +1633,66 @@ async def delete_task(
     gate this on the ``delete`` task permission: the Member global role is
     write-only on tasks by design, so an assignee who is a Member would otherwise
     be unable to delete a task assigned to them.
+
+    A main task with linked tasks needs ``linked``:
+      * ``detach`` — only the main task is deleted; its linked tasks become
+        ordinary tasks.
+      * ``delete`` — the linked tasks are deleted too. The delete rule is checked
+        on EVERY one of them first; if any fails, nothing is deleted (403).
+    Without ``linked`` the answer is 409 — unless the user sees none of the linked
+    tasks, in which case they are detached (a 409 would reveal they exist).
+    Deleting a linked task never affects its main task or its siblings.
+
+    Atomicity: all DB work commits as one unit, and Outlook events are deleted
+    only AFTER that commit (a failed commit leaves Outlook untouched; an Outlook
+    failure is logged and leaves at worst an orphan calendar event).
     """
     repo = TaskRepository(db)
-    task = await repo.get(task_id)
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    if not (user.role == "Admin" or _is_task_assignee(task, user.id)):
-        raise HTTPException(status_code=403, detail="Access denied. Only an assignee or admin can delete this task.")
-    outlook_id = task.outlook_event_id
-    user_id = task.assigned_to_user_id
-    await repo.delete(task)
-    try:
-        if outlook_id:
-            await delete_outlook_event(db, user_id, outlook_id)
-    except Exception:
-        logger.warning(f"Failed to delete Outlook event {outlook_id} for task {task_id}", exc_info=True)
+    async with _lock_conflicts_as_409():
+        # 1. Lock the task ALONE. 2. Only then, in a separate statement (fresh
+        # READ COMMITTED snapshot), lock its linked tasks — see TaskRepository.
+        task = await repo.lock_task(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if not _can_delete_task(task, user):
+            raise HTTPException(status_code=403, detail="Access denied. Only an assignee or admin can delete this task.")
+        linked_tasks = await repo.lock_linked(task.id)
+        mode = linked
+        if linked_tasks and mode is None:
+            visible_count = sum(1 for t in linked_tasks if _can_access_task(t, user))
+            if visible_count:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "linked_tasks_choice_required",
+                        "message": "למשימה יש משימות מקושרות. יש לבחור אם למחוק או לנתק אותן",
+                        "linked_tasks_count": visible_count,
+                    },
+                )
+            mode = "detach"
+        to_delete: list[Task] = []
+        if linked_tasks and mode == "delete":
+            # No permission bypass through the link: every linked task must be
+            # deletable by this user, or nothing is deleted. Generic message —
+            # names nothing the user may not see.
+            if not all(_can_delete_task(t, user) for t in linked_tasks):
+                raise HTTPException(status_code=403, detail="אין לך הרשאה למחוק את כל המשימות המקושרות")
+            to_delete.extend(linked_tasks)
+        elif linked_tasks:
+            await repo.detach_linked(task.id)
+        to_delete.append(task)  # main task last
+        outlook_events = [
+            (t.assigned_to_user_id, t.outlook_event_id) for t in to_delete if t.outlook_event_id
+        ]
+        for doomed in to_delete:
+            await repo.delete(doomed)
+    # External calls strictly after a successful commit.
+    await db.commit()
+    for owner_id, outlook_id in outlook_events:
+        try:
+            await delete_outlook_event(db, owner_id, outlook_id)
+        except Exception:
+            logger.warning(f"Failed to delete Outlook event {outlook_id} (task {task_id})", exc_info=True)
     return None
 
 

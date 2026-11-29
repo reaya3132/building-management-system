@@ -56,6 +56,9 @@ _ADDITIVE_MIGRATIONS: tuple[str, ...] = (
     # Task kind (general / collection). Safety net only: the CHECK constraint and the
     # index are applied by backend/migrations SQL (the index needs CONCURRENTLY).
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS task_kind VARCHAR(32) NOT NULL DEFAULT 'general'",
+    # Linked tasks. Safety net only: the FK, the CHECK and the partial index are
+    # applied by backend/migrations/add_task_parent_link*.sql.
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS parent_task_id INTEGER",
 )
 
 # ── Main application models ──────────────────────────────────────────────────

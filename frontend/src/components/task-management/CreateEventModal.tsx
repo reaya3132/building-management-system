@@ -36,6 +36,8 @@ interface CreateEventModalProps {
   onClose: () => void
   initialEventType: 'meeting' | 'task'
   onCreated: () => void
+  /** Create the task as a linked task of this main task. */
+  parentTask?: { id: number; title: string }
 }
 
 // ---------------------------------------------------------------------------
@@ -116,7 +118,7 @@ function defaultMeetingTimes(): { start_time: string; end_time: string } {
 // Component
 // ---------------------------------------------------------------------------
 
-export default function CreateEventModal({ isOpen, onClose, initialEventType, onCreated }: CreateEventModalProps) {
+export default function CreateEventModal({ isOpen, onClose, initialEventType, onCreated, parentTask }: CreateEventModalProps) {
   // Super tasks are admin-only; only Admins may mark a new task as a super task.
   const isAdmin = useSelector((s: RootState) => s.auth.me?.role === 'Admin')
   const meId = useSelector((s: RootState) => s.auth.me?.id)
@@ -283,6 +285,7 @@ export default function CreateEventModal({ isOpen, onClose, initialEventType, on
         recurrence_end_date: recurrence_end_date || undefined,
         requires_closure_approval: createForm.requires_closure_approval,
         is_super_task: createForm.is_super_task,
+        ...(parentTask ? { parent_task_id: parentTask.id } : {}),
       })
 
       for (const file of createPendingFiles) {
@@ -303,10 +306,15 @@ export default function CreateEventModal({ isOpen, onClose, initialEventType, on
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} title="משימה חדשה">
+    <Modal isOpen={isOpen} onClose={handleClose} title={parentTask ? 'משימה מקושרת חדשה' : 'משימה חדשה'}>
       <form onSubmit={handleCreate} className="space-y-2">
         {/* error */}
         {createError && <p className="text-sm text-red-600 dark:text-red-400">{createError}</p>}
+        {parentTask && (
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            מקושרת ל: <span className="font-medium">{parentTask.title}</span>
+          </p>
+        )}
 
         {/* title */}
         <div>

@@ -4,6 +4,7 @@ import { cn } from '../../lib/utils'
 import api, { avatarUrl, getBacklogTasks } from '../../lib/api'
 import type { Task, TaskStatus, UserForTask, TaskLabelType } from '../../pages/TaskCalendar'
 import TaskDetailModal from './TaskDetailModal'
+import LinkedTaskBadge from './LinkedTaskBadge'
 import CreateTaskModal from './CreateTaskModal'
 import TaskEditModal from './TaskEditModal'
 
@@ -179,6 +180,7 @@ export default function BacklogTab({ refreshSignal }: BacklogTabProps) {
                         <span className="font-medium text-gray-900 dark:text-white truncate">
                           {task.title}
                         </span>
+                        <LinkedTaskBadge task={task} />
                       </span>
                       {task.description && (
                         <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-1">
@@ -239,6 +241,7 @@ export default function BacklogTab({ refreshSignal }: BacklogTabProps) {
         onTaskDeleted={removeSelected}
         onTaskArchived={removeSelected}
         onEdit={(task) => setEditingTask(task)}
+        onTasksChanged={() => { void fetchBacklogTasks(true) }}
       />
 
       {/* Edit modal — TaskDetailModal only shows its edit button when given onEdit. */}

@@ -54,6 +54,7 @@ export default function NotificationContent({ notification: n, onClose, onChange
           embedded
           onClose={onClose}
           onTaskUpdated={onChanged}
+          onTasksChanged={onChanged}
           onTaskArchived={onTaskArchived}
           onTaskDeleted={onTaskDeleted}
         />
