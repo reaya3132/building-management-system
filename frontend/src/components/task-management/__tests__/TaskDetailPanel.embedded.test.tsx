@@ -75,7 +75,9 @@ describe('TaskDetailPanel embedded', () => {
     for (const name of [/הזכר/, /ארכב/, /מחק/]) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
-    await user.click(screen.getByRole('button', { name: /ארכב/ }))
+    await user.click(screen.getByRole('button', { name: 'ארכב' }))
+    expect(api.post).not.toHaveBeenCalled()                                // asks first
+    await user.click(screen.getByRole('button', { name: 'כן, ארכב' }))
     expect(api.post).toHaveBeenCalledWith('/tasks/42/archive')
     expect(onClose).toHaveBeenCalled()                                     // back to the summary
     expect(navigate).not.toHaveBeenCalled()

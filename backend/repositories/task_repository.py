@@ -4,7 +4,7 @@ from datetime import datetime, date, timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy import select, or_, and_, exists, update, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from backend.models.task import Task, TaskKind, TaskParticipant, TaskStatus, task_assignees
 
@@ -180,6 +180,171 @@ class TaskRepository:
     async def delete(self, task: Task) -> None:
         await self.db.delete(task)
         await self.db.flush()
+
+    # ── Linked tasks (משימות מקושרות) ─────────────────────────────────────────
+    #
+    # Locking protocol (PostgreSQL, READ COMMITTED) — every change to the link
+    # structure follows it, which is what keeps links one level deep under
+    # concurrency and keeps "delete the main task" from missing a linked task:
+    #
+    #   * A main task's row is always locked BEFORE its linked tasks' rows.
+    #   * Adding a linked task under P (create / link) locks P first, so it waits
+    #     for anything else holding P (delete, another link, archive's UPDATE).
+    #     Independently, the FK check on parent_task_id takes KEY SHARE on P, which
+    #     conflicts with FOR UPDATE — even code that skips the lock waits.
+    #   * Deleting P locks P ALONE first, and only then, in a SEPARATE statement,
+    #     selects and locks its linked tasks. Under READ COMMITTED every statement
+    #     takes a fresh snapshot, so the second statement sees every linked task
+    #     committed before P's lock was granted, and no new one can appear while P
+    #     is held. (A single "id = P OR parent_task_id = P FOR UPDATE" statement
+    #     would NOT be safe: after waiting on P it re-checks only the rows it had
+    #     already found, never rows inserted meanwhile.)
+    #   * Linking X under P locks both rows in id order in one statement. Before the
+    #     link both are independent tasks, so no main-before-linked order applies.
+    #   * Everything is re-validated AFTER the lock (populate_existing), never
+    #     against values read before it.
+    # On SQLite (tests) FOR UPDATE is a no-op; the real behaviour is covered by
+    # backend/tests/postgres/test_task_linking_pg.py.
+
+    def _detail_options(self):
+        return (
+            selectinload(Task.assigned_user),
+            selectinload(Task.assignees),
+            selectinload(Task.attachments),
+            selectinload(Task.labels),
+            selectinload(Task.participants).selectinload(TaskParticipant.user),
+        )
+
+    async def lock_task(self, task_id: int) -> Task | None:
+        """Lock one regular task's row (FOR UPDATE) and return it freshly loaded."""
+        result = await self.db.execute(
+            select(Task)
+            .options(*self._detail_options())
+            .where(Task.id == task_id)
+            .where(self._general_only())
+            .with_for_update(of=Task)
+            .execution_options(populate_existing=True)
+        )
+        return result.unique().scalar_one_or_none()
+
+    async def lock_pair(self, first_id: int, second_id: int) -> dict[int, Task]:
+        """Lock two regular tasks' rows in id order, in one statement."""
+        result = await self.db.execute(
+            select(Task)
+            .options(*self._detail_options())
+            .where(Task.id.in_((first_id, second_id)))
+            .where(self._general_only())
+            .order_by(Task.id)
+            .with_for_update(of=Task)
+            .execution_options(populate_existing=True)
+        )
+        return {t.id: t for t in result.unique().scalars().all()}
+
+    async def lock_linked(self, parent_id: int) -> list[Task]:
+        """Lock and return P's linked tasks (id order). Call ONLY while holding P's lock."""
+        result = await self.db.execute(
+            select(Task)
+            .options(*self._detail_options())
+            .where(Task.parent_task_id == parent_id)
+            .order_by(Task.id)
+            .with_for_update(of=Task)
+            .execution_options(populate_existing=True)
+        )
+        return list(result.unique().scalars().all())
+
+    async def list_linked(self, parent_id: int) -> list[Task]:
+        """P's linked tasks (no lock), with what access checks and summaries need."""
+        result = await self.db.execute(
+            select(Task)
+            .options(
+                selectinload(Task.assignees),
+                selectinload(Task.participants),
+            )
+            .where(Task.parent_task_id == parent_id)
+            .where(self._general_only())
+            .order_by(Task.id)
+        )
+        return list(result.unique().scalars().all())
+
+    async def has_linked(self, task_id: int) -> bool:
+        result = await self.db.execute(
+            select(exists().where(Task.parent_task_id == task_id))
+        )
+        return bool(result.scalar())
+
+    async def get_brief(self, task_id: int) -> Task | None:
+        """A regular task with what an access check and a summary need (no lock)."""
+        result = await self.db.execute(
+            select(Task)
+            .options(selectinload(Task.assignees), selectinload(Task.participants))
+            .where(Task.id == task_id)
+            .where(self._general_only())
+        )
+        return result.unique().scalar_one_or_none()
+
+    async def detach_linked(self, parent_id: int) -> None:
+        """Turn every linked task of P into an ordinary task (explicit, not FK SET NULL,
+        so SQLite tests — which do not enforce FKs — behave like PostgreSQL)."""
+        await self.db.execute(
+            update(Task)
+            .where(Task.parent_task_id == parent_id)
+            .values(parent_task_id=None)
+            .execution_options(synchronize_session="fetch")
+        )
+
+    async def linked_counts(self, parent_ids: list[int], viewer_id: int | None) -> dict[int, int]:
+        """{parent_id: number of its linked tasks the viewer may see}, one grouped query.
+
+        ``viewer_id=None`` means an Admin (sees everything). Served by the partial
+        index ix_tasks_parent_task_id.
+        """
+        if not parent_ids:
+            return {}
+        q = (
+            select(Task.parent_task_id, func.count(Task.id))
+            .where(Task.parent_task_id.in_(parent_ids))
+            .where(self._general_only())
+            .group_by(Task.parent_task_id)
+        )
+        if viewer_id is not None:
+            q = q.where(self._visible_to_user_clause(viewer_id))
+        result = await self.db.execute(q)
+        return {pid: cnt for pid, cnt in result.all()}
+
+    async def search_link_candidates(
+        self, manager_id: int | None, exclude_id: int, q: str | None, limit: int = 20
+    ) -> list[Task]:
+        """Tasks that may be linked under a main task: regular, not archived, not
+        linked and without linked tasks of their own, which the user both may SEE
+        (``can_access_task``) and manages (``can_manage_task``: an assignee or the
+        creator). ``manager_id=None`` = Admin. A creator who is neither an assignee
+        nor a participant cannot see the task, so it is not offered."""
+        child = aliased(Task)
+        stmt = (
+            select(Task)
+            .options(selectinload(Task.assignees))
+            .where(self._general_only())
+            .where(Task.id != exclude_id)
+            .where(Task.is_archived == False)  # noqa: E712
+            .where(Task.parent_task_id.is_(None))
+            .where(~exists().where(child.parent_task_id == Task.id))
+            .order_by(Task.updated_at.desc())
+            .limit(limit)
+        )
+        if manager_id is not None:
+            stmt = stmt.where(self._visible_to_user_clause(manager_id)).where(
+                or_(
+                    Task.assigned_to_user_id == manager_id,
+                    Task.created_by_user_id == manager_id,
+                    exists()
+                    .where(task_assignees.c.task_id == Task.id)
+                    .where(task_assignees.c.user_id == manager_id),
+                )
+            )
+        if q and q.strip():
+            stmt = stmt.where(Task.title.icontains(q.strip(), autoescape=True))
+        result = await self.db.execute(stmt)
+        return list(result.unique().scalars().all())
 
     async def list_archived(
         self,

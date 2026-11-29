@@ -66,6 +66,14 @@ export function describeRecurrence(task: Task): string {
   return text
 }
 
+/** Hebrew description of a task's link state for card badges; null when it has none. */
+export function linkedTaskLabel(task: Pick<Task, 'is_linked' | 'linked_tasks_count'>): string | null {
+  if (task.is_linked) return 'משימה מקושרת'
+  const count = task.linked_tasks_count ?? 0
+  if (count > 0) return `משימה ראשית (${count} מקושרות)`
+  return null
+}
+
 /** True if the task spans a whole day (00:00–23:59) — i.e. a date-only task with no time range chosen. */
 export function isAllDayTask(task: Pick<Task, 'start_time' | 'end_time'>): boolean {
   if (!task.start_time || !task.end_time) return false

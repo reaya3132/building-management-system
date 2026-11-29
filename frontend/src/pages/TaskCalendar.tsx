@@ -28,6 +28,7 @@ import {
   EVENT_TYPE_LABELS, RECURRENCE_LABELS, WEEKDAY_LABELS, describeRecurrence, isAllDayTask, parseWeekdays,
   weekdayOrdinalInMonth,
 } from '../lib/taskDisplay'
+import { linkedTaskLabel } from '../lib/taskDisplay'
 // Re-exported: existing importers keep importing them from this module.
 export { EVENT_TYPE_LABELS, describeRecurrence, isAllDayTask }
 
@@ -106,6 +107,30 @@ export interface Task {
   has_unread_messages?: boolean
   /** מספר הודעות הצ'אט שהמשתמש הנוכחי עדיין לא קרא (תג עם מספר בסגנון וואטסאפ) */
   unread_messages_count?: number
+  task_kind?: 'general' | 'collection'
+  /** המשימה מקושרת למשימה ראשית (גם כשאין הרשאה לצפות בראשית) */
+  is_linked?: boolean
+  /** מספר המשימות המקושרות שהמשתמש רשאי לראות */
+  linked_tasks_count?: number
+  /** השדות הבאים מגיעים רק עם פרטי משימה בודדת, ורק לפי הרשאות הצפייה */
+  parent_task_id?: number | null
+  parent_task?: LinkedTaskSummary | null
+  linked_tasks?: LinkedTaskSummary[] | null
+  can_unlink?: boolean
+  can_add_linked?: boolean
+}
+
+/** תקציר של משימה ראשית / מקושרת בתוך פרטי משימה אחרת */
+export interface LinkedTaskSummary {
+  id: number
+  title: string
+  status: TaskStatus
+  event_type: EventType
+  start_time: string | null
+  end_time: string | null
+  is_archived: boolean
+  assignees: TaskAssigneeType[]
+  can_unlink: boolean
 }
 
 export interface TaskAttachmentType {
@@ -1427,7 +1452,7 @@ export default function TaskCalendar({
                 borderColor: isAllDayTask ? color : 'transparent',
                 textColor: 'inherit',
                 classNames: [eventType === 'meeting' ? 'fc-event-meeting' : 'fc-event-task', isAllDayTask ? 'fc-event-task-no-time' : '', 'fc-event-outlook'],
-                extendedProps: { eventType, labels, taskId: t.id, isAllDayTask, status, isRecurring, color },
+                extendedProps: { eventType, labels, taskId: t.id, isAllDayTask, status, isRecurring, color, linkLabel: linkedTaskLabel(t), linkedCount: t.is_linked ? 0 : t.linked_tasks_count ?? 0 },
               }
             })
           })
@@ -1747,6 +1772,8 @@ export default function TaskCalendar({
                   color?: string
                   isAllDayTask?: boolean
                   taskId?: number
+                  linkLabel?: string | null
+                  linkedCount?: number
                 }
                 const labels = ext.labels || []
                 const eventType = ext.eventType || 'task'
@@ -1776,6 +1803,9 @@ export default function TaskCalendar({
                 const statusIcon = status === 'completed' ? '✓' : status === 'in_progress' ? '●' : status === 'pending_closure' ? '◐' : '○'
                 const typeIcon = eventType === 'meeting' ? '📅' : '📋'
                 const recurIcon = isRecurring ? ' 🔁' : ''
+                const linkIcon = ext.linkLabel
+                  ? ` <span title="${esc(ext.linkLabel)}">🔗${ext.linkedCount || ''}</span>`
+                  : ''
 
                 // Labels pills
                 const pills = labels
@@ -1788,7 +1818,7 @@ export default function TaskCalendar({
                   html: `<div class="fc-outlook-event" style="--evt-color:${color}">
                     <div class="fc-outlook-bar" style="background:${color}"></div>
                     <div class="fc-outlook-body">
-                      ${timeStr ? `<div class="fc-outlook-time">${typeIcon} ${esc(timeStr)}${recurIcon}</div>` : `<div class="fc-outlook-time">${typeIcon}${recurIcon}</div>`}
+                      ${timeStr ? `<div class="fc-outlook-time">${typeIcon} ${esc(timeStr)}${recurIcon}${linkIcon}</div>` : `<div class="fc-outlook-time">${typeIcon}${recurIcon}${linkIcon}</div>`}
                       <div class="fc-outlook-title">${taskCode ? `<span class="fc-outlook-code" style="opacity:0.6;font-size:0.85em;margin-inline-end:4px">${esc(taskCode)}</span>` : ''}${esc(title)}</div>
                       ${labels.length > 0 ? `<div class="fc-outlook-labels">${pills}</div>` : ''}
                     </div>
@@ -1944,6 +1974,7 @@ export default function TaskCalendar({
         initialTask={selectedTask}
         onClose={() => setSelectedTask(null)}
         onEdit={(task) => openEditModal(task)}
+        onTasksChanged={() => { void fetchTasks(true); setBacklogRefreshKey(k => k + 1) }}
         onTaskUpdated={(updated) => {
           setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)))
           setSelectedTask((prev) => (prev?.id === updated.id ? updated : prev))

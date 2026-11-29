@@ -4,6 +4,7 @@ import { cn } from '../../lib/utils'
 import { getBacklogTasks } from '../../lib/api'
 import type { Task } from '../../pages/TaskCalendar'
 import TaskDetailModal from './TaskDetailModal'
+import LinkedTaskBadge from './LinkedTaskBadge'
 
 interface BacklogPanelProps {
   onRequestCreate: () => void
@@ -113,6 +114,7 @@ export default function BacklogPanel({ onRequestCreate, refreshSignal, onEditTas
                       >
                         <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0" />
                         <span className="flex-1 text-right font-medium text-gray-800 dark:text-gray-100 truncate">{task.title}</span>
+                        <LinkedTaskBadge task={task} />
                       </button>
                     </li>
                   ))}
@@ -142,6 +144,7 @@ export default function BacklogPanel({ onRequestCreate, refreshSignal, onEditTas
           initialTask={selectedTask ?? undefined}
           onClose={() => { setSelectedTaskId(null); setSelectedTask(null) }}
           onEdit={onEditTask}
+          onTasksChanged={() => { void fetchBacklogTasks() }}
           onTaskUpdated={(updated) => {
             handleTaskUpdated(updated)
             setSelectedTask(updated)

@@ -7,6 +7,7 @@ import { User, RefreshCw, GripVertical, Tag, LayoutGrid, Archive, Plus } from 'l
 import { cn } from '../../lib/utils'
 import type { Task, TaskStatus, TaskLabelType, UserForTask } from '../../pages/TaskCalendar'
 import TaskDetailModal from './TaskDetailModal'
+import LinkedTaskBadge from './LinkedTaskBadge'
 import CreateEventModal from './CreateEventModal'
 import TaskEditModal from './TaskEditModal'
 import ToastNotification, { useToast } from '../ToastNotification'
@@ -304,6 +305,7 @@ export default function TaskBoard() {
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <p className="font-medium text-gray-900 dark:text-white truncate">{task.title}</p>
+            <LinkedTaskBadge task={task} />
             {task.is_archived && (
               <span className="flex-shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-200 dark:bg-amber-800/50 text-amber-800 dark:text-amber-300">
                 <Archive className="w-2.5 h-2.5" />
@@ -540,6 +542,7 @@ export default function TaskBoard() {
           setSelectedTask(null)
         }}
         onEdit={(task) => setEditingTask(task)}
+        onTasksChanged={() => { void fetchTasks(true) }}
       />
 
       {/* Edit modal — TaskDetailModal only shows its edit button when given onEdit. */}
