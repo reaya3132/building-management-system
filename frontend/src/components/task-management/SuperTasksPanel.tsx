@@ -6,6 +6,7 @@ import { cn } from '../../lib/utils'
 import api, { getSuperTasks } from '../../lib/api'
 import type { Task } from '../../pages/TaskCalendar'
 import TaskDetailModal from './TaskDetailModal'
+import LinkedTaskBadge from './LinkedTaskBadge'
 
 export default function SuperTasksPanel() {
   const me = useSelector((s: RootState) => s.auth.me)
@@ -152,6 +153,7 @@ export default function SuperTasksPanel() {
                       >
                         <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
                         <span className="flex-1 text-right font-medium text-gray-800 dark:text-gray-100 truncate">{task.title}</span>
+                        <LinkedTaskBadge task={task} />
                       </button>
                     </li>
                   ))}
@@ -211,6 +213,7 @@ export default function SuperTasksPanel() {
           taskId={selectedTaskId}
           initialTask={selectedTask ?? undefined}
           onClose={() => { setSelectedTaskId(null); setSelectedTask(null) }}
+          onTasksChanged={() => { void fetchSuperTasks() }}
           onTaskUpdated={(updated) => {
             handleTaskUpdated(updated)
             setSelectedTask(updated)

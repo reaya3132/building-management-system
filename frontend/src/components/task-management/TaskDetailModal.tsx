@@ -31,6 +31,8 @@ import { EVENT_TYPE_LABELS, isAllDayTask, describeRecurrence } from '../../lib/t
 import { PermissionGuard } from '../ui/PermissionGuard'
 import TaskChecklist from './TaskChecklist'
 import AttachmentView from './AttachmentView'
+import LinkedTasksSection from './LinkedTasksSection'
+import { extractErrorMessage } from '../../lib/apiError'
 import { keepFileUrls } from '../../lib/stableFileUrls'
 import RecordButton from './RecordButton'
 
@@ -65,6 +67,24 @@ function getOverdueInfo(task: Task): { delayText: string } | null {
   return { delayText }
 }
 
+/** List rows carry no link details; showing a newer row of the SAME task must not
+ * drop the ones already loaded with its full details. */
+function keepLinkDetails(prev: Task | null, next: Task): Task {
+  if (!prev || prev.id !== next.id || next.linked_tasks != null || prev.linked_tasks == null) return next
+  return {
+    ...next,
+    is_linked: prev.is_linked,
+    parent_task_id: prev.parent_task_id,
+    parent_task: prev.parent_task,
+    linked_tasks: prev.linked_tasks,
+    linked_tasks_count: prev.linked_tasks_count,
+    can_unlink: prev.can_unlink,
+    can_add_linked: prev.can_add_linked,
+  }
+}
+
+type LinkedDeleteMode = 'delete' | 'detach'
+
 export interface TaskDetailModalProps {
   taskId: number | null
   initialTask?: Task | null
@@ -73,6 +93,9 @@ export interface TaskDetailModalProps {
   onTaskDeleted?: () => void
   onTaskArchived?: () => void
   onEdit?: (task: Task) => void
+  /** Tasks other than the opened one may have changed (links, or a task reached
+   * by navigating from it): the surrounding list should refresh in the background. */
+  onTasksChanged?: () => void
 }
 
 export interface TaskDetailPanelProps extends TaskDetailModalProps {
@@ -86,16 +109,78 @@ export interface TaskDetailPanelProps extends TaskDetailModalProps {
 /** The task detail content and all its actions (status, chat, files, checklist,
  * acknowledge, remind, archive, delete). TaskDetailModal shows it in a modal;
  * the notification center shows it inline with `embedded`. */
-export function TaskDetailPanel({
+export function TaskDetailPanel(props: TaskDetailPanelProps) {
+  const { taskId, initialTask, onClose, onTaskUpdated, onTaskDeleted, onTaskArchived, onTasksChanged } = props
+  // A task reached through a link, remembered with the task it was reached from,
+  // so opening another task never shows the previous navigation.
+  const [navigation, setNavigation] = useState<{ from: number; to: number } | null>(null)
+  // Show a task reached through a link from its top, not mid-scroll.
+  const topRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (navigation) topRef.current?.scrollIntoView?.({ block: 'start' })
+  }, [navigation])
+  if (!taskId) return null
+
+  const activeId = navigation?.from === taskId ? navigation.to : taskId
+  // The surrounding page's callbacks are about the task IT opened. For a task
+  // reached by navigation the page only refreshes, and we return to its task.
+  const navigated = activeId !== taskId
+  const backToOpened = () => {
+    onTasksChanged?.()
+    setNavigation(null)
+  }
+
+  return (
+    <div ref={topRef}>
+    <TaskDetailContent
+      {...props}
+      key={activeId}
+      taskId={activeId}
+      initialTask={navigated ? null : initialTask}
+      onNavigate={(id) => setNavigation({ from: taskId, to: id })}
+      onTaskUpdated={navigated ? () => onTasksChanged?.() : onTaskUpdated}
+      onArchived={() => {
+        if (navigated) {
+          backToOpened()
+          return
+        }
+        onTaskArchived?.()
+        onClose()
+      }}
+      onDeleted={(deleted, mode) => {
+        const openedDeletedToo = mode === 'delete' && !!deleted.linked_tasks?.some((t) => t.id === taskId)
+        if (navigated && !openedDeletedToo) {
+          backToOpened()
+          return
+        }
+        onTaskDeleted?.()
+        if (navigated || deleted.is_linked || mode) onTasksChanged?.()
+        onClose()
+      }}
+    />
+    </div>
+  )
+}
+
+interface TaskDetailContentProps extends Omit<TaskDetailPanelProps, 'onTaskDeleted' | 'onTaskArchived'> {
+  onNavigate: (taskId: number) => void
+  onArchived: () => void
+  onDeleted: (task: Task, mode?: LinkedDeleteMode) => void
+}
+
+/** One task's details; remounted (key) when another task is shown. */
+function TaskDetailContent({
   taskId,
   initialTask,
   onClose,
   onTaskUpdated,
-  onTaskDeleted,
-  onTaskArchived,
   onEdit,
+  onTasksChanged,
+  onNavigate,
+  onArchived,
+  onDeleted,
   embedded = false,
-}: TaskDetailPanelProps) {
+}: TaskDetailContentProps) {
   const me = useSelector((state: RootState) => state.auth.me)
   const isAdmin = me?.role === 'Admin'
   const [task, setTask] = useState<Task | null>(initialTask ?? null)
@@ -116,6 +201,9 @@ export function TaskDetailPanel({
   const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null)
   const [archivingTaskId, setArchivingTaskId] = useState<number | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [showArchiveConfirm, setShowArchiveConfirm] = useState(false)
+  const [archiveError, setArchiveError] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [togglingSuper, setTogglingSuper] = useState(false)
   const chatScrollRef = useRef<HTMLDivElement>(null)
   // Tracks the last (task, newest-message) we auto-scrolled for, so background
@@ -148,7 +236,7 @@ export function TaskDetailPanel({
     }
     setShowDeleteConfirm(false)
     if (initialTask && initialTask.id === taskId) {
-      setTask(initialTask)
+      setTask((prev) => keepLinkDetails(prev, initialTask))
     }
     fetchTask(taskId)
   }, [taskId, initialTask?.id, fetchTask])
@@ -156,7 +244,7 @@ export function TaskDetailPanel({
   // The parent may hand over a newer copy of the SAME task (e.g. after an edit
   // while this view stays open) — show it, so assignees etc. never go stale.
   useEffect(() => {
-    if (initialTask && initialTask.id === taskId) setTask(initialTask)
+    if (initialTask && initialTask.id === taskId) setTask((prev) => keepLinkDetails(prev, initialTask))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTask])
 
@@ -303,32 +391,48 @@ export function TaskDetailPanel({
   // Delete is guarded by an in-modal archive-or-delete confirmation panel (see
   // showDeleteConfirm) rather than window.confirm, so it performs the delete
   // directly once the user has chosen "delete permanently".
-  const performDeleteTask = useCallback(async (t: Task) => {
+  const performDeleteTask = useCallback(async (t: Task, mode?: LinkedDeleteMode) => {
     setDeletingTaskId(t.id)
+    setDeleteError(null)
     try {
-      await api.delete(`/tasks/${t.id}`)
-      onTaskDeleted?.()
-      onClose()
+      if (mode) await api.delete(`/tasks/${t.id}`, { params: { linked: mode } })
+      else await api.delete(`/tasks/${t.id}`)
+      onDeleted(t, mode)
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail
+      if (detail?.code === 'linked_tasks_choice_required') {
+        // Linked meanwhile by someone else: reload so the choice is offered.
+        await fetchTask(t.id)
+        setDeleteError(detail.message)
+      } else {
+        setDeleteError(extractErrorMessage(err, 'שגיאה במחיקת המשימה'))
+      }
     } finally {
       setDeletingTaskId(null)
     }
-  }, [onClose, onTaskDeleted])
+  }, [fetchTask, onDeleted])
 
-  // Archiving is non-destructive (restorable from the archive), so it needs no
-  // extra confirmation — it is reached from the standalone "ארכב" button and as
-  // the safe alternative inside the delete confirmation.
+  // Only one confirmation panel (archive / delete) is open at a time.
+  const openArchiveConfirm = () => {
+    setArchiveError(null)
+    setShowDeleteConfirm(false)
+    setShowArchiveConfirm(true)
+  }
+
+  // Runs only from the archive confirmation panel, which both the standalone
+  // "ארכב" button and "ארכב במקום" (in the delete confirmation) open.
   const handleArchiveTask = useCallback(async (t: Task) => {
     setArchivingTaskId(t.id)
+    setArchiveError(null)
     try {
       await api.post(`/tasks/${t.id}/archive`)
-      onTaskArchived?.()
-      onClose()
+      onArchived()
     } catch (err: any) {
-      window.alert(err?.response?.data?.detail ?? 'שגיאה בארכוב המשימה')
+      setArchiveError(extractErrorMessage(err, 'שגיאה בארכוב המשימה'))
     } finally {
       setArchivingTaskId(null)
     }
-  }, [onClose, onTaskArchived])
+  }, [onArchived])
 
   const handleToggleSuperTask = useCallback(async (t: Task) => {
     setTogglingSuper(true)
@@ -369,6 +473,19 @@ export function TaskDetailPanel({
   if (!taskId) return null
 
   const effectiveTask = task ?? (initialTask && initialTask.id === taskId ? initialTask : null)
+  const linkedCount = effectiveTask?.linked_tasks?.length ?? effectiveTask?.linked_tasks_count ?? 0
+  const linkArea = effectiveTask && (!effectiveTask.task_kind || effectiveTask.task_kind === 'general') ? (
+    <LinkedTasksSection
+      task={effectiveTask}
+      statusLabels={TASK_STATUS_LABELS}
+      onNavigate={onNavigate}
+      onChanged={() => {
+        void fetchTask(effectiveTask.id)
+        onTasksChanged?.()
+      }}
+      embedded={embedded}
+    />
+  ) : null
   const showEditButton = !embedded && typeof onEdit === 'function'
 
   return (
@@ -385,6 +502,7 @@ export function TaskDetailPanel({
             </span>
             <p className="font-medium text-gray-900 dark:text-gray-100">{effectiveTask.title}</p>
           </div>
+          {effectiveTask.is_linked && linkArea}
           <p className="text-sm">
             <span className="text-gray-600 dark:text-gray-400">סוג: </span>
             <span className="font-medium">{EVENT_TYPE_LABELS[(effectiveTask.event_type || 'task') as EventType]}</span>
@@ -587,6 +705,8 @@ export function TaskDetailPanel({
               ))}
             </div>
           )}
+
+          {!effectiveTask.is_linked && linkArea}
 
           {/* רשימת משימות */}
           <TaskChecklist
@@ -835,30 +955,79 @@ export function TaskDetailPanel({
             </div>
           </div>
 
-          {showDeleteConfirm && (
-            <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 mt-3 space-y-3">
-              <p className="text-sm text-red-800 dark:text-red-200">
-                האם למחוק את "{effectiveTask.title}"? מחיקה היא לצמיתות ואינה ניתנת לשחזור. במקום זאת אפשר לארכב את המשימה — היא תוסר מהרשימה אך תישמר בארכיון וניתן לשחזר אותה בכל עת.
-              </p>
+          {showArchiveConfirm && (
+            <div
+              role="group"
+              aria-label="אישור ארכוב"
+              className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 mt-3 space-y-3"
+            >
+              <div className="text-sm text-amber-800 dark:text-amber-200 space-y-1">
+                <p className="font-medium">לארכב את המשימה "{effectiveTask.title}"?</p>
+                <p>המשימה תוסר מהרשימות הפעילות ותישמר בארכיון. רק מנהל יכול לשחזר אותה.</p>
+                {linkedCount > 0 && <p>המשימות המקושרות לא יאורכבו, והקשר אליהן יישמר.</p>}
+              </div>
+              {archiveError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{archiveError}</p>}
               <div className="flex flex-wrap justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => handleArchiveTask(effectiveTask)}
                   disabled={archivingTaskId === effectiveTask.id}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/30 disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg disabled:opacity-50"
                 >
                   <Archive className="w-4 h-4" />
-                  {archivingTaskId === effectiveTask.id ? 'מארכב...' : 'ארכב במקום'}
+                  {archivingTaskId === effectiveTask.id ? 'מארכב...' : 'כן, ארכב'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => performDeleteTask(effectiveTask)}
-                  disabled={deletingTaskId === effectiveTask.id}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg disabled:opacity-50"
+                  onClick={() => setShowArchiveConfirm(false)}
+                  disabled={archivingTaskId === effectiveTask.id}
+                  className="px-4 py-2 bg-gray-200 dark:bg-gray-600 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-500 disabled:opacity-50"
                 >
-                  <Trash2 className="w-4 h-4" />
-                  {deletingTaskId === effectiveTask.id ? 'מוחק...' : 'מחק לצמיתות'}
+                  ביטול
                 </button>
+              </div>
+            </div>
+          )}
+
+          {showDeleteConfirm && (
+            <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 mt-3 space-y-3">
+              <p className="text-sm text-red-800 dark:text-red-200">
+                האם למחוק את "{effectiveTask.title}"? מחיקה היא לצמיתות ואינה ניתנת לשחזור. במקום זאת אפשר לארכב את המשימה — היא תוסר מהרשימה אך תישמר בארכיון וניתן לשחזר אותה בכל עת.
+              </p>
+              {linkedCount > 0 && (
+                <p className="text-sm font-medium text-red-800 dark:text-red-200">
+                  למשימה זו יש {linkedCount === 1 ? 'משימה מקושרת אחת' : `${linkedCount} משימות מקושרות`}. במחיקה יש לבחור מה יקרה למשימות המקושרות:
+                </p>
+              )}
+              {deleteError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{deleteError}</p>}
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={openArchiveConfirm}
+                  disabled={!!deletingTaskId}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/30 disabled:opacity-50"
+                >
+                  <Archive className="w-4 h-4" />
+                  ארכב במקום
+                </button>
+                {(linkedCount > 0
+                  ? [
+                      { mode: 'detach' as const, label: 'מחק רק את הראשית ונתק את המקושרות' },
+                      { mode: 'delete' as const, label: 'מחק את הראשית ואת כל המקושרות' },
+                    ]
+                  : [{ mode: undefined, label: 'מחק לצמיתות' }]
+                ).map(({ mode, label }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => performDeleteTask(effectiveTask, mode)}
+                    disabled={deletingTaskId === effectiveTask.id}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg disabled:opacity-50"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    {deletingTaskId === effectiveTask.id ? 'מוחק...' : label}
+                  </button>
+                ))}
                 <button
                   type="button"
                   onClick={() => setShowDeleteConfirm(false)}
@@ -891,23 +1060,23 @@ export function TaskDetailPanel({
                 עריכה
               </button>
             )}
-            {effectiveTask.status === 'completed' && !effectiveTask.is_archived && canEditTask(effectiveTask, me) && (
+            {!effectiveTask.is_archived && canEditTask(effectiveTask, me) && (
               <button
                 type="button"
-                onClick={() => handleArchiveTask(effectiveTask)}
-                disabled={archivingTaskId === effectiveTask.id}
+                onClick={openArchiveConfirm}
+                disabled={!!deletingTaskId || showArchiveConfirm}
                 className="inline-flex items-center gap-2 px-4 py-2 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/30 disabled:opacity-50"
-                title="ארכב את המשימה שטופלה"
+                title="העבר את המשימה לארכיון"
               >
                 <Archive className="w-4 h-4" />
-                {archivingTaskId === effectiveTask.id ? 'מארכב...' : 'ארכב'}
+                ארכב
               </button>
             )}
             {canEditTask(effectiveTask, me) && (
               <button
                 type="button"
-                onClick={() => setShowDeleteConfirm(true)}
-                disabled={!!deletingTaskId || showDeleteConfirm}
+                onClick={() => { setDeleteError(null); setShowArchiveConfirm(false); setShowDeleteConfirm(true) }}
+                disabled={!!deletingTaskId || !!archivingTaskId || showDeleteConfirm}
                 className="inline-flex items-center gap-2 px-4 py-2 text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 disabled:opacity-50"
               >
                 <Trash2 className="w-4 h-4" />

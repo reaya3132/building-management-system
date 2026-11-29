@@ -8,6 +8,7 @@ import { cn } from '../../lib/utils'
 import { formatTaskCode } from '../../lib/taskCode'
 import type { Task, TaskStatus, UserForTask, TaskLabelType } from '../../pages/TaskCalendar'
 import TaskDetailModal from './TaskDetailModal'
+import LinkedTaskBadge from './LinkedTaskBadge'
 import CreateEventModal from './CreateEventModal'
 import TaskEditModal from './TaskEditModal'
 
@@ -269,6 +270,7 @@ export default function TaskList() {
                           <span className="font-medium text-gray-900 dark:text-white">
                             {task.title}
                           </span>
+                          <LinkedTaskBadge task={task} />
                         </span>
                         {task.description && (
                           <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-1">
@@ -359,6 +361,7 @@ export default function TaskList() {
           setSelectedTask(null)
         }}
         onEdit={(task) => setEditingTask(task)}
+        onTasksChanged={() => { void fetchTasks(true) }}
       />
 
       {/* Edit modal — TaskDetailModal only shows its edit button when given onEdit. */}

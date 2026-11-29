@@ -20,6 +20,13 @@ export interface SearchableSelectProps {
   clearLabel?: string
   /** Replaces the placeholder while options are loading. */
   loading?: boolean
+  /**
+   * Server-side search: called with the typed text ('' when the list closes).
+   * The caller supplies matching `options`, so no local filtering is applied.
+   */
+  onSearch?: (query: string) => void
+  /** With `onSearch`: results are being fetched. */
+  searching?: boolean
 }
 
 /**
@@ -37,9 +44,17 @@ export default function SearchableSelect({
   ariaLabel,
   clearLabel,
   loading,
+  onSearch,
+  searching,
 }: SearchableSelectProps) {
   const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
+  const [query, setQueryState] = useState('')
+  const onSearchRef = useRef(onSearch)
+  onSearchRef.current = onSearch
+  const setQuery = (next: string) => {
+    setQueryState(next)
+    onSearchRef.current?.(next)
+  }
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -47,9 +62,9 @@ export default function SearchableSelect({
 
   const trimmedQuery = query.trim().toLowerCase()
   const filtered = useMemo(() => {
-    if (!trimmedQuery) return options
+    if (!trimmedQuery || onSearch) return options
     return options.filter((option) => option.label.toLowerCase().includes(trimmedQuery))
-  }, [options, trimmedQuery])
+  }, [options, trimmedQuery, onSearch])
 
   useEffect(() => {
     if (!open) return
@@ -145,7 +160,7 @@ export default function SearchableSelect({
           ))}
 
           {filtered.length === 0 && (
-            <p className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">אין תוצאות</p>
+            <p className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">{searching ? 'טוען…' : 'אין תוצאות'}</p>
           )}
         </div>
       )}

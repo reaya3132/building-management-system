@@ -64,6 +64,33 @@ class TaskAssigneeOut(BaseModel):
     color: str | None = None
 
 
+class LinkedTaskSummary(BaseModel):
+    """A linked/parent task as shown inside another task's details.
+
+    Only ever built for tasks the viewer is allowed to see (``can_access_task``).
+    """
+    id: int
+    title: str
+    status: str
+    event_type: str
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    is_archived: bool = False
+    assignees: list[TaskAssigneeOut] = []
+    # Whether the viewer may unlink this task from its main task (Admin only).
+    can_unlink: bool = False
+
+    _serialize_wall_clock_dt = field_serializer(
+        "start_time",
+        "end_time",
+    )(staticmethod(to_wall_clock_iso))
+
+
+class TaskParentLink(BaseModel):
+    """Body of PUT /tasks/{id}/parent: link this (existing) task under a parent."""
+    parent_task_id: int
+
+
 class TaskMessageAttachmentOut(BaseModel):
     id: int
     file_name: str
@@ -180,9 +207,13 @@ class TaskCreate(TaskBase):
     # The effective assignee set is the ordered-unique union of
     # [assigned_to_user_id] + assigned_to_user_ids (primary first).
     assigned_to_user_ids: list[int] = []
+    # Create this task as a linked task of an existing (main) task.
+    parent_task_id: int | None = None
 
 
 class TaskUpdate(BaseModel):
+    # NOTE: deliberately no parent_task_id — links change only through the
+    # dedicated PUT/DELETE /tasks/{id}/parent endpoints (unknown fields are ignored).
     title: str | None = None
     start_time: datetime | None = None
     end_time: datetime | None = None
@@ -250,6 +281,21 @@ class TaskOut(BaseModel):
     participants: list[TaskParticipantOut] = []
     attachments: list[TaskAttachmentOut] = []
     checklist_summary: TaskChecklistSummary | None = None
+    # ── Linked tasks ──
+    # True when this task is linked under a main task — even one the viewer may
+    # not see. parent_task_id / parent_task are filled only when they may see it.
+    is_linked: bool = False
+    parent_task_id: int | None = None
+    # How many linked tasks of this task the viewer may see (list cards' badge).
+    linked_tasks_count: int = 0
+    # Details only (GET /tasks/{id}); None in lists.
+    parent_task: LinkedTaskSummary | None = None
+    linked_tasks: list[LinkedTaskSummary] | None = None
+    # Details only: whether the viewer may unlink this task (Admin only).
+    can_unlink: bool = False
+    # Details only: whether the viewer may add linked tasks here (manages the task,
+    # which is neither linked itself nor archived). The API enforces it regardless.
+    can_add_linked: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

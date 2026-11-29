@@ -2,7 +2,7 @@
 from __future__ import annotations
 from datetime import date, datetime, timezone
 import uuid
-from sqlalchemy import String, DateTime, Date, Text, ForeignKey, Table, Column, Integer, UniqueConstraint, Boolean, CheckConstraint, Index
+from sqlalchemy import String, DateTime, Date, Text, ForeignKey, Table, Column, Integer, UniqueConstraint, Boolean, CheckConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.db.base import Base
@@ -85,6 +85,20 @@ class Task(Base):
         # On PostgreSQL this index is built by the CONCURRENTLY migration script
         # (it cannot run inside init_db's transaction); declared here for SQLite tests.
         Index("ix_tasks_task_kind", "task_kind").ddl_if(dialect="sqlite"),
+        # Linked tasks: a task is never its own parent. The one-level rule (a
+        # linked task cannot be a parent) spans rows, so it is enforced by the API
+        # under row locks — see ``TaskRepository.lock_*``.
+        CheckConstraint(
+            "parent_task_id IS NULL OR parent_task_id <> id",
+            name="ck_tasks_parent_not_self",
+        ),
+        # On PostgreSQL this partial index is built by
+        # migrations/add_task_parent_link_index_concurrently.sql; declared here for SQLite tests.
+        Index(
+            "ix_tasks_parent_task_id",
+            "parent_task_id",
+            sqlite_where=text("parent_task_id IS NOT NULL"),
+        ).ddl_if(dialect="sqlite"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
@@ -147,6 +161,15 @@ class Task(Base):
     )
     building_id: Mapped[int | None] = mapped_column(
         ForeignKey("buildings.id"), nullable=True, index=True
+    )
+    # Linked tasks (משימות מקושרות): the parent ("main") task of this task, one
+    # level only. Every linked task stays fully independent (status, assignees,
+    # chat, documents, permissions). SET NULL is a safety net only: the delete
+    # endpoint always detaches or deletes linked tasks explicitly. Deliberately
+    # no ORM relationship, so nothing is loaded or cascaded implicitly.
+    parent_task_id: Mapped[int | None] = mapped_column(
+        # Named like the migration's constraint so create_all and SQL agree.
+        ForeignKey("tasks.id", ondelete="SET NULL", name="fk_tasks_parent_task_id"), nullable=True
     )
 
     assigned_user: Mapped["User"] = relationship(

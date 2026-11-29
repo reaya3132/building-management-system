@@ -917,6 +917,7 @@ export default function BuildingReceptionDesk() {
           initialTask={selectedTask}
           onClose={() => setSelectedTask(null)}
           onTaskUpdated={() => refreshTasksAndBuilding()}
+          onTasksChanged={refreshTasksAndBuilding}
           onTaskDeleted={() => { refreshTasksAndBuilding(); setSelectedTask(null) }}
           onTaskArchived={() => { refreshTasksAndBuilding(); setSelectedTask(null) }}
           onEdit={(task) => { setSelectedTask(null); setEditingTask(task) }}

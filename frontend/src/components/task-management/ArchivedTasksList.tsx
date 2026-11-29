@@ -4,6 +4,7 @@ import type { RootState } from '../../store'
 import api, { getArchivedTasks, restoreTask, avatarUrl } from '../../lib/api'
 import type { ArchivedTaskPreset } from '../../lib/api'
 import { RefreshCw, User, RotateCcw } from 'lucide-react'
+import LinkedTaskBadge from './LinkedTaskBadge'
 import { cn } from '../../lib/utils'
 import type { Task, TaskStatus } from '../../pages/TaskCalendar'
 
@@ -229,8 +230,11 @@ export default function ArchivedTasksList() {
                         className="border-b border-gray-100 dark:border-gray-700/50 hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors"
                       >
                         <td className="py-3 px-4">
-                          <span className="font-medium text-gray-900 dark:text-white">
-                            {task.title}
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="font-medium text-gray-900 dark:text-white">
+                              {task.title}
+                            </span>
+                            <LinkedTaskBadge task={task} />
                           </span>
                           {task.description && (
                             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-1">
