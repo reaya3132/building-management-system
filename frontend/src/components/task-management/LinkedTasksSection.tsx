@@ -1,10 +1,11 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { CornerUpRight, Link2, ListTree, Plus, Unlink } from 'lucide-react'
+import { Archive, CornerUpRight, Link2, ListTree, Plus, Unlink } from 'lucide-react'
 import { useSelector } from 'react-redux'
 import type { RootState } from '../../store'
 import api from '../../lib/api'
 import { extractErrorMessage } from '../../lib/apiError'
 import { formatTaskCode } from '../../lib/taskCode'
+import { cn } from '../../lib/utils'
 import type { LinkedTaskSummary, Task, TaskStatus } from '../../pages/TaskCalendar'
 import { PermissionGuard } from '../ui/PermissionGuard'
 import SearchableSelect from './SearchableSelect'
@@ -177,7 +178,11 @@ export default function LinkedTasksSection({
   }
 
   // ── Any other task: its linked tasks ───────────────────────────────────────
-  const linked = task.linked_tasks ?? []
+  // Active tasks first, archived ones last (like the archive list elsewhere) —
+  // a stable sort, so the order within each group is unchanged.
+  const linked = [...(task.linked_tasks ?? [])].sort(
+    (a, b) => Number(a.is_archived) - Number(b.is_archived),
+  )
   if (linked.length === 0 && !task.can_add_linked && !error && !notice) return null
 
   // Keep the chosen task selectable (and its title shown) when the results change.
@@ -185,9 +190,12 @@ export default function LinkedTasksSection({
     .map((c) => ({ id: c.id, label: `${formatTaskCode(c.id)} · ${c.title}` }))
 
   return (
-    <section aria-label="משימות מקושרות" className="space-y-2 border-t border-gray-200 dark:border-gray-600 pt-3">
+    <section
+      aria-label="משימות מקושרות"
+      className="space-y-2 rounded-lg border border-violet-200 dark:border-violet-800 bg-violet-50/40 dark:bg-violet-900/10 p-3"
+    >
       <div className="flex flex-wrap items-center gap-2">
-        <p className="flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300">
+        <p className="flex items-center gap-1 text-sm font-medium text-violet-700 dark:text-violet-300">
           <ListTree className="w-4 h-4" /> משימות מקושרות
           {linked.length > 0 && <span className="text-gray-500 dark:text-gray-400">({linked.length})</span>}
         </p>
@@ -257,19 +265,31 @@ export default function LinkedTasksSection({
             const date = summaryDate(item)
             const names = item.assignees.map((a) => a.full_name).join(', ')
             return (
-              <li key={item.id} className="flex items-center gap-2 px-3 py-2">
+              <li
+                key={item.id}
+                className={cn(
+                  'flex items-center gap-2 px-3 py-2',
+                  item.is_archived && 'bg-amber-50/60 dark:bg-amber-900/10 opacity-75',
+                )}
+              >
                 <button
                   type="button"
                   onClick={() => onNavigate(item.id)}
                   className="flex-1 min-w-0 text-right group"
                 >
-                  <span className="block truncate text-sm font-medium text-gray-900 dark:text-gray-100 group-hover:underline">
-                    {item.title}
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate text-sm font-medium text-gray-900 dark:text-gray-100 group-hover:underline">
+                      {item.title}
+                    </span>
+                    {item.is_archived && (
+                      <span className="flex-shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-200 dark:bg-amber-800/50 text-amber-800 dark:text-amber-300">
+                        <Archive className="w-2.5 h-2.5" />
+                        ארכיון
+                      </span>
+                    )}
                   </span>
                   <span className="block truncate text-xs text-gray-500 dark:text-gray-400">
-                    {[statusLabels[item.status], names, date, item.is_archived ? 'בארכיון' : null]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    {[statusLabels[item.status], names, date].filter(Boolean).join(' · ')}
                   </span>
                 </button>
                 {item.can_unlink && unlinkButton(item.id, item.title)}
