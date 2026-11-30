@@ -84,6 +84,28 @@ describe('display and navigation', () => {
     expect(area.queryByRole('button', { name: 'נתק: של אחרת' })).not.toBeInTheDocument()
   })
 
+  it('sorts archived linked tasks to the bottom and shows them muted, like the archive list', async () => {
+    tasks[10].linked_tasks = [
+      summary(13, 'בארכיון א', { is_archived: true }),
+      summary(11, 'מקושרת'),
+      summary(14, 'בארכיון ב', { is_archived: true }),
+      summary(12, 'של אחרת', { can_unlink: false }),
+    ]
+    renderPanel(10)
+    const area = within(await section())
+    const rows = (await area.findAllByRole('listitem')).map((li) => li.textContent)
+    // active tasks first (original relative order kept), archived ones last (same)
+    expect(rows.map((t) => t?.includes('בארכיון') ? 'archived' : 'active')).toEqual([
+      'active', 'active', 'archived', 'archived',
+    ])
+    const archivedRow = (await area.findAllByRole('listitem'))[2]
+    expect(within(archivedRow).getByText('ארכיון')).toBeInTheDocument()
+    expect(archivedRow.className).toMatch(/opacity-75/)
+    const activeRow = (await area.findAllByRole('listitem'))[0]
+    expect(within(activeRow).queryByText('ארכיון')).not.toBeInTheDocument()
+    expect(activeRow.className).not.toMatch(/opacity-75/)
+  })
+
   it('moves to a linked task and back; a linked task cannot get linked tasks', async () => {
     const user = userEvent.setup()
     renderPanel(10)
