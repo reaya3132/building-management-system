@@ -2,9 +2,11 @@
  * Shared toolbar of the task screens (board, calendar, list, backlog, archive):
  * one row (a prominent primary action, then search, quiet secondary buttons and
  * one filter panel that also holds view settings) with a removable chip per
- * active filter.
+ * active filter, and secondary actions at the far end. Inside a page that
+ * provides a ToolbarSlot, the row is rendered there (the page's sticky header).
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Plus, Search, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
@@ -32,6 +34,16 @@ export function toolbarButtonClass(active = false): string {
 const FIELD_CLASS =
   'w-full h-9 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/40'
 
+/** Where toolbars render: `undefined` = in place, `null` = the slot isn't mounted yet. */
+const ToolbarSlotContext = createContext<HTMLElement | null | undefined>(undefined)
+export const ToolbarSlot = ToolbarSlotContext.Provider
+
+export function InToolbarSlot({ children }: { children: ReactNode }) {
+  const slot = useContext(ToolbarSlotContext)
+  if (slot === undefined) return <>{children}</>
+  return slot ? createPortal(children, slot) : null
+}
+
 export function TaskToolbar({
   primary,
   children,
@@ -41,21 +53,22 @@ export function TaskToolbar({
   /** The screen's main action, first in the group. */
   primary?: ReactNode
   children?: ReactNode
-  /** Less frequent actions, last in the group. */
+  /** Less frequent actions, at the far end of the row. */
   secondary?: ReactNode
   filters?: ActiveFilter[]
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex max-w-full flex-wrap items-center gap-1.5">
-        {primary}
-        {primary && children && <ToolbarDivider />}
-        {children}
-        {secondary && (primary || children) && <ToolbarDivider />}
-        {secondary}
+    <InToolbarSlot>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-1.5">
+          {primary}
+          {primary && children && <ToolbarDivider />}
+          {children}
+        </div>
+        <ActiveFilterChips filters={filters} />
+        {secondary && <div className="flex items-center gap-1.5 ms-auto">{secondary}</div>}
       </div>
-      <ActiveFilterChips filters={filters} />
-    </div>
+    </InToolbarSlot>
   )
 }
 

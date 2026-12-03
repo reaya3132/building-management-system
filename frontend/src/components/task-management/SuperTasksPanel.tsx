@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useSelector } from 'react-redux'
 import type { RootState } from '../../store'
 import { Zap, Plus, X, ChevronDown } from 'lucide-react'
@@ -207,8 +208,8 @@ export default function SuperTasksPanel() {
         )}
       </div>
 
-      {/* Task detail modal */}
-      {selectedTaskId !== null && (
+      {/* Task detail modal — portaled so the page's sticky header can't trap it below the app chrome */}
+      {selectedTaskId !== null && createPortal(
         <TaskDetailModal
           taskId={selectedTaskId}
           initialTask={selectedTask ?? undefined}
@@ -228,7 +229,8 @@ export default function SuperTasksPanel() {
             setSelectedTaskId(null)
             setSelectedTask(null)
           }}
-        />
+        />,
+        document.body,
       )}
     </>
   )
