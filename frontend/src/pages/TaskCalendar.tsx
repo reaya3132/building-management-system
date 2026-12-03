@@ -10,7 +10,7 @@ import type { EventChangeArg, DatesSetArg, EventClickArg, DateSelectArg } from '
 import type { EventDragStartArg } from '@fullcalendar/interaction'
 import api from '../lib/api'
 import { getToken } from '../lib/authCache'
-import { Calendar, User, Plus, CalendarSync, Link2, Unlink, X, Send, Archive, Search } from 'lucide-react'
+import { Calendar, User, Plus, CalendarSync, Link2, Unlink, X, Send, Search } from 'lucide-react'
 import Modal from '../components/Modal'
 import ToastNotification, { useToast } from '../components/ToastNotification'
 import { cn } from '../lib/utils'
@@ -21,6 +21,10 @@ import './TaskCalendar.css'
 import { PermissionGuard } from '../components/ui/PermissionGuard'
 import OutlookMobileCalendar, { type MobileCalendarView } from '../components/task-management/OutlookMobileCalendar'
 import BacklogPanel from '../components/task-management/BacklogPanel'
+import {
+  TaskToolbar, ActiveFilterChips, ToolbarSearch, FilterPanel, FilterField, FilterSelect, FilterCheckbox,
+  SegmentedControl, toolbarButtonClass, type ActiveFilter,
+} from '../components/task-management/TaskToolbar'
 import CreateTaskModal, { type CreateTaskDefaults } from '../components/task-management/CreateTaskModal'
 import TaskEditModal from '../components/task-management/TaskEditModal'
 import TaskDetailModal from '../components/task-management/TaskDetailModal'
@@ -1459,9 +1463,49 @@ export default function TaskCalendar({
       : []),
   ]
 
+  // Filters narrowing the calendar. Only admins choose a user (the server scopes everyone else).
+  const activeFilters: ActiveFilter[] = []
+  if (isAdmin && filterUserId) {
+    activeFilters.push({
+      key: 'user',
+      label: `משתמש: ${users.find((u) => u.id === filterUserId)?.full_name ?? me?.full_name ?? filterUserId}`,
+      onRemove: () => setFilterUserId(null),
+    })
+  }
+  if (includeArchived) {
+    activeFilters.push({ key: 'archived', label: 'כולל ארכיון', onRemove: () => setIncludeArchived(false) })
+  }
+  // On mobile the search box sits inside the filter modal, so it gets a chip too.
+  const mobileFilters: ActiveFilter[] = searchQuery.trim()
+    ? [...activeFilters, { key: 'search', label: `חיפוש: ${searchQuery.trim()}`, onRemove: () => setSearchQuery('') }]
+    : activeFilters
+
+  const outlookControls = !outlookStatus?.configured ? null : outlookStatus.connected ? (
+    <>
+      <span className="inline-flex items-center gap-1.5 px-1 text-sm text-emerald-600 dark:text-emerald-400 font-medium">
+        <CalendarSync className="w-4 h-4" />
+        מחובר ל-Outlook
+      </span>
+      <button
+        type="button"
+        onClick={handleOutlookDisconnect}
+        disabled={outlookDisconnecting}
+        className={cn(toolbarButtonClass(), 'hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50')}
+      >
+        <Unlink className="w-3.5 h-3.5" />
+        נתק
+      </button>
+    </>
+  ) : (
+    <button type="button" onClick={handleOutlookConnect} className={toolbarButtonClass()}>
+      <Link2 className="w-4 h-4" />
+      סנכרון ל-Outlook
+    </button>
+  )
+
   return (
     <div className={cn('task-calendar-page', !embedded && 'min-h-screen bg-[#f0f4f8] dark:bg-[#0f1419]')}>
-      <div className={cn('max-w-[1680px] mx-auto px-2 sm:px-6 space-y-4 sm:space-y-6', !embedded && 'py-6 sm:py-8')}>
+      <div className={cn('max-w-[1680px] mx-auto', embedded ? 'space-y-3' : 'px-2 sm:px-6 py-6 sm:py-8 space-y-4 sm:space-y-6')}>
         {!embedded && (
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-4">
@@ -1505,39 +1549,84 @@ export default function TaskCalendar({
         </header>
         )}
 
-        {outlookStatus?.configured && (
-          <div className="flex items-center gap-2 justify-end">
-            {outlookStatus.connected ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 text-sm text-emerald-600 dark:text-emerald-400 font-medium">
-                  <CalendarSync className="w-4 h-4" />
-                  מחובר ל-Outlook
-                </span>
-                <button
-                  type="button"
-                  onClick={handleOutlookDisconnect}
-                  disabled={outlookDisconnecting}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:text-red-600 dark:hover:text-red-400 border border-gray-200 dark:border-gray-600 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-700/50 disabled:opacity-50 transition-colors"
-                >
-                  <Unlink className="w-3.5 h-3.5" />
-                  נתק
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={handleOutlookConnect}
-                className="inline-flex items-center gap-2 px-3 py-2 text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-xl hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 transition-colors shadow-sm"
-              >
-                <Link2 className="w-4 h-4" />
-                סנכרון ל-Outlook
-              </button>
-            )}
+        {isMobile ? (
+          <div className="space-y-2">
+            {outlookControls && <div className="flex items-center gap-2 justify-end">{outlookControls}</div>}
+            <ActiveFilterChips filters={mobileFilters} />
           </div>
+        ) : (
+          <TaskToolbar filters={activeFilters} secondary={outlookControls}>
+            <ToolbarSearch id="task-search" value={searchQuery} onChange={setSearchQuery} placeholder="חיפוש משימות..." />
+            <FilterPanel
+              filters={activeFilters}
+              view={
+                <>
+                  <SegmentedControl
+                    label="סוג תאריך בתאים"
+                    value={calendarDateDisplay}
+                    onChange={handleCalendarDateDisplayChange}
+                    options={[
+                      { value: 'gregorian', label: 'לועזי' },
+                      { value: 'hebrew', label: 'עברי' },
+                      { value: 'both', label: 'עברי ולועזי' },
+                    ]}
+                  />
+                  <FilterCheckbox label="חגי ישראל" checked={showJewishHolidays} onChange={handleJewishHolidaysChange} />
+                  <FilterCheckbox label="חגים אסלאמיים" checked={showIslamicHolidays} onChange={handleIslamicHolidaysChange} />
+                  {isAdmin && users.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-semibold text-gray-500 dark:text-gray-400">צבעי משתמשים</span>
+                      <ul className="max-h-32 space-y-1 overflow-y-auto">
+                        {users.map((u) => {
+                          const color = u.calendar_color || USER_COLORS[(u.id - 1) % USER_COLORS.length]
+                          return (
+                            <li key={u.id}>
+                              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
+                                <span className="relative w-5 h-5 shrink-0 rounded-full" style={{ backgroundColor: color }}>
+                                  <input
+                                    id={`user-color-${u.id}`}
+                                    name={`user-color-${u.id}`}
+                                    type="color"
+                                    value={color.startsWith('#') ? color : `#${color}`}
+                                    onChange={(e) => handleUserColorChange(u.id, e.target.value)}
+                                    disabled={!!updatingUserColorId}
+                                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full disabled:cursor-not-allowed"
+                                    aria-label={`צבע ל${u.full_name}`}
+                                  />
+                                </span>
+                                <span className="truncate">{u.full_name}</span>
+                              </label>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </div>
+                  )}
+                </>
+              }
+            >
+              {isAdmin && (
+                <FilterField label="משתמש">
+                  <FilterSelect
+                    id="filter-user"
+                    name="filter-user"
+                    value={filterUserId ?? ''}
+                    onChange={(e) => setFilterUserId(e.target.value ? Number(e.target.value) : null)}
+                  >
+                    <option value="">כל המשתמשים</option>
+                    {users.map((u) => (
+                      <option key={u.id} value={u.id}>{u.full_name}</option>
+                    ))}
+                  </FilterSelect>
+                </FilterField>
+              )}
+              <FilterCheckbox label="כלול משימות בארכיון" checked={includeArchived} onChange={setIncludeArchived} />
+            </FilterPanel>
+          </TaskToolbar>
         )}
 
         <div className="space-y-3">
-            <div className="rounded-xl sm:rounded-2xl border border-gray-200/80 dark:border-gray-700/80 bg-white/95 dark:bg-gray-800/95 backdrop-blur-xl shadow-xl shadow-gray-200/40 dark:shadow-none p-2 sm:p-6">
+            <div className="rounded-xl sm:rounded-2xl border border-gray-200/80 dark:border-gray-700/80 bg-white/95 dark:bg-gray-800/95 backdrop-blur-xl shadow-xl shadow-gray-200/40 dark:shadow-none p-2 sm:p-3">
               {loading && tasks.length === 0 ? (
                 <div className="flex items-center justify-center h-64 text-gray-500 dark:text-gray-400 font-medium">טוען...</div>
               ) : isMobile ? (
@@ -1564,130 +1653,6 @@ export default function TaskCalendar({
                 />
               ) : (
                 <>
-                <div className="task-calendar-filterbar flex flex-nowrap sm:flex-wrap items-center gap-2 mb-3 sm:mb-4 pb-3 sm:pb-4 border-b border-gray-200 dark:border-gray-600 overflow-x-auto sm:overflow-visible -mx-1 px-1">
-                  <span className="text-sm font-medium text-gray-600 dark:text-gray-400">סוג תאריך בתאים:</span>
-                  <div className="flex rounded-xl overflow-hidden border border-gray-200 dark:border-gray-600 bg-gray-100 dark:bg-gray-700/50 p-0.5">
-                    {(['gregorian', 'hebrew', 'both'] as const).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => handleCalendarDateDisplayChange(opt)}
-                        className={cn(
-                          'px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200',
-                          calendarDateDisplay === opt
-                            ? 'bg-violet-600 text-white shadow-md'
-                            : 'text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                        )}
-                      >
-                        {opt === 'gregorian' ? 'לועזי' : opt === 'hebrew' ? 'עברי' : 'עברי ולועזי'}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="h-5 w-px bg-gray-200 dark:bg-gray-600" />
-                  <button
-                    type="button"
-                    onClick={() => handleJewishHolidaysChange(!showJewishHolidays)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition-all',
-                      showJewishHolidays
-                        ? 'bg-blue-100 dark:bg-blue-900/30 border-blue-300 dark:border-blue-700 text-blue-800 dark:text-blue-300'
-                        : 'bg-gray-50 dark:bg-gray-700/50 border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400'
-                    )}
-                  >
-                    ✡️ חגי ישראל
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleIslamicHolidaysChange(!showIslamicHolidays)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition-all',
-                      showIslamicHolidays
-                        ? 'bg-green-100 dark:bg-green-900/30 border-green-300 dark:border-green-700 text-green-800 dark:text-green-300'
-                        : 'bg-gray-50 dark:bg-gray-700/50 border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400'
-                    )}
-                  >
-                    ☪️ חגים אסלאמיים
-                  </button>
-                  <div className="h-5 w-px bg-gray-200 dark:bg-gray-600" />
-                  <div className="relative" dir="rtl">
-                    <Search className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
-                    <input
-                      id="task-search"
-                      name="task-search"
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="חיפוש משימות..."
-                      className="task-calendar-select w-48 pr-8 pl-7 py-1.5 border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700/50 text-gray-900 dark:text-gray-100 text-sm font-medium focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-shadow"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        aria-label="נקה חיפוש"
-                        className="absolute left-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  {isAdmin && (
-                    <>
-                      <select
-                        id="filter-user"
-                        name="filter-user"
-                        value={filterUserId ?? ''}
-                        onChange={(e) => setFilterUserId(e.target.value ? Number(e.target.value) : null)}
-                        className="task-calendar-select px-3 py-1.5 border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700/50 text-gray-900 dark:text-gray-100 text-sm font-medium focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-shadow"
-                      >
-                        <option value="">כל המשתמשים</option>
-                        {users.map((u) => (
-                          <option key={u.id} value={u.id}>{u.full_name}</option>
-                        ))}
-                      </select>
-                      {users.length > 0 && (
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs text-gray-400 dark:text-gray-500">צבע:</span>
-                          {users.map((u) => {
-                            const color = u.calendar_color || USER_COLORS[(u.id - 1) % USER_COLORS.length]
-                            return (
-                              <label key={u.id} title={u.full_name} className="relative cursor-pointer group">
-                                <div
-                                  className="w-6 h-6 rounded-full shadow-sm ring-2 ring-white dark:ring-gray-800 group-hover:ring-violet-400 transition-all"
-                                  style={{ backgroundColor: color }}
-                                />
-                                <input
-                                  id={`user-color-${u.id}`}
-                                  name={`user-color-${u.id}`}
-                                  type="color"
-                                  value={color.startsWith('#') ? color : `#${color}`}
-                                  onChange={(e) => handleUserColorChange(u.id, e.target.value)}
-                                  disabled={!!updatingUserColorId}
-                                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full disabled:cursor-not-allowed"
-                                  aria-label={`צבע ל${u.full_name}`}
-                                />
-                              </label>
-                            )
-                          })}
-                        </div>
-                      )}
-                      <div className="h-5 w-px bg-gray-200 dark:bg-gray-600" />
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setIncludeArchived(v => !v)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition-all',
-                      includeArchived
-                        ? 'bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
-                        : 'bg-gray-50 dark:bg-gray-700/50 border-gray-200 dark:border-gray-600 hover:border-amber-300 hover:text-amber-700 dark:hover:text-amber-400'
-                    )}
-                  >
-                    <Archive className="w-3.5 h-3.5" />
-                    {includeArchived ? 'הסתר ארכיון' : 'הצג ארכיון'}
-                  </button>
-                </div>
                 <div
                   className={cn(
                     'task-calendar-wrap',

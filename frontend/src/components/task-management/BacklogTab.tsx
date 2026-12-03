@@ -1,10 +1,11 @@
 import { useEffect, useState, useCallback } from 'react'
-import { RefreshCw, User, Plus, ListTodo } from 'lucide-react'
+import { RefreshCw, User, ListTodo } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import api, { avatarUrl, getBacklogTasks } from '../../lib/api'
 import type { Task, TaskStatus, UserForTask, TaskLabelType } from '../../pages/TaskCalendar'
 import TaskDetailModal from './TaskDetailModal'
 import LinkedTaskBadge from './LinkedTaskBadge'
+import { TaskToolbar, PrimaryActionButton } from './TaskToolbar'
 import CreateTaskModal from './CreateTaskModal'
 import TaskEditModal from './TaskEditModal'
 
@@ -129,26 +130,19 @@ export default function BacklogTab({ refreshSignal }: BacklogTabProps) {
   }
 
   return (
-    <div className="space-y-4" dir="rtl">
+    <div className="space-y-3" dir="rtl">
       {/* Header */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
+      <TaskToolbar
+        primary={<PrimaryActionButton label="משימה חדשה ל-Backlog" onClick={() => setShowCreateModal(true)} />}
+      >
+        <div className="flex items-center gap-2 px-1">
           <ListTodo className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">Backlog</h2>
+          <h2 className="text-sm font-bold text-gray-900 dark:text-white">Backlog</h2>
           <span className="text-xs font-bold rounded-full px-2 py-0.5 min-w-[20px] text-center bg-indigo-600 text-white">
             {backlogTasks.length}
           </span>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setShowCreateModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-medium shadow-md hover:shadow-lg transition-all duration-200 text-sm ml-auto"
-        >
-          <Plus className="w-4 h-4" />
-          משימה חדשה ל-Backlog
-        </button>
-      </div>
+      </TaskToolbar>
 
       {/* List */}
       <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden shadow-sm">
