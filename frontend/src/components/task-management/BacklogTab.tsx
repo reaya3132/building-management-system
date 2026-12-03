@@ -5,7 +5,7 @@ import api, { avatarUrl, getBacklogTasks } from '../../lib/api'
 import type { Task, TaskStatus, UserForTask, TaskLabelType } from '../../pages/TaskCalendar'
 import TaskDetailModal from './TaskDetailModal'
 import LinkedTaskBadge from './LinkedTaskBadge'
-import { TaskToolbar, PrimaryActionButton } from './TaskToolbar'
+import { TaskToolbar, FilterPanel, FilterField, FilterSelect, PrimaryActionButton, type ActiveFilter } from './TaskToolbar'
 import CreateTaskModal from './CreateTaskModal'
 import TaskEditModal from './TaskEditModal'
 
@@ -41,6 +41,7 @@ export default function BacklogTab({ refreshSignal }: BacklogTabProps) {
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null)
   const [selectedTask, setSelectedTask] = useState<Task | null>(null)
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [labelFilter, setLabelFilter] = useState<number | null>(null)
   // The task being edited via the shared TaskEditModal (opened from the detail modal).
   const [editingTask, setEditingTask] = useState<Task | null>(null)
 
@@ -129,30 +130,57 @@ export default function BacklogTab({ refreshSignal }: BacklogTabProps) {
     )
   }
 
+  const visibleTasks = labelFilter === null
+    ? backlogTasks
+    : backlogTasks.filter((task) => task.labels?.some((label) => label.id === labelFilter))
+
+  const activeFilters: ActiveFilter[] = []
+  if (labelFilter !== null) {
+    activeFilters.push({
+      key: 'label',
+      label: `תווית: ${taskLabels.find((label) => label.id === labelFilter)?.name ?? labelFilter}`,
+      onRemove: () => setLabelFilter(null),
+    })
+  }
+
   return (
     <div className="space-y-3" dir="rtl">
       {/* Header */}
       <TaskToolbar
+        filters={activeFilters}
         primary={<PrimaryActionButton label="משימה חדשה ל-Backlog" onClick={() => setShowCreateModal(true)} />}
       >
         <div className="flex items-center gap-2 px-1">
           <ListTodo className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
           <h2 className="text-sm font-bold text-gray-900 dark:text-white">Backlog</h2>
           <span className="text-xs font-bold rounded-full px-2 py-0.5 min-w-[20px] text-center bg-indigo-600 text-white">
-            {backlogTasks.length}
+            {visibleTasks.length}
           </span>
         </div>
+        <FilterPanel filters={activeFilters}>
+          <FilterField label="תווית">
+            <FilterSelect
+              value={labelFilter ?? ''}
+              onChange={(e) => setLabelFilter(e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">הכל</option>
+              {taskLabels.map((label) => (
+                <option key={label.id} value={label.id}>{label.name}</option>
+              ))}
+            </FilterSelect>
+          </FilterField>
+        </FilterPanel>
       </TaskToolbar>
 
       {/* List */}
       <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden shadow-sm">
-        {backlogTasks.length === 0 ? (
+        {visibleTasks.length === 0 ? (
           <div className="py-12 text-center text-gray-500 dark:text-gray-400">
-            אין משימות ב-Backlog
+            {backlogTasks.length === 0 ? 'אין משימות ב-Backlog' : 'אין משימות עם התווית שנבחרה'}
           </div>
         ) : (
           <ul className="divide-y divide-gray-100 dark:divide-gray-700/50">
-            {backlogTasks.map((task) => {
+            {visibleTasks.map((task) => {
               const status = (task.status || 'pending') as TaskStatus
               const avatarSrc = avatarUrl(task.assigned_user_avatar)
               return (
@@ -170,12 +198,21 @@ export default function BacklogTab({ refreshSignal }: BacklogTabProps) {
                     className="flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors cursor-pointer"
                   >
                     <div className="flex-1 min-w-0">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="font-medium text-gray-900 dark:text-white truncate">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-gray-900 dark:text-white truncate max-w-full">
                           {task.title}
                         </span>
                         <LinkedTaskBadge task={task} />
-                      </span>
+                        {task.labels?.map((label) => (
+                          <span
+                            key={label.id}
+                            className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium text-white"
+                            style={{ backgroundColor: label.color }}
+                          >
+                            {label.name}
+                          </span>
+                        ))}
+                      </div>
                       {task.description && (
                         <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-1">
                           {task.description}
