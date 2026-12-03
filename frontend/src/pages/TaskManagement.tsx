@@ -53,31 +53,37 @@ export default function TaskManagement() {
           </div>
         </header>
 
-        {/* Tabs + Super Tasks Panel in one row */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 dark:border-gray-700 pb-2">
-          {TABS.map((tab) => {
-            const Icon = tab.icon
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tab.id)
-                  setSearchParams({ tab: tab.id }, { replace: true })
-                }}
-                className={cn(
-                  'inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium transition-all duration-200',
-                  activeTab === tab.id
-                    ? 'bg-violet-600 text-white shadow-md'
-                    : 'bg-white/80 dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 hover:bg-violet-50 dark:hover:bg-violet-900/20 hover:text-violet-700 dark:hover:text-violet-300'
-                )}
-              >
-                <Icon className="w-4 h-4" />
-                {tab.label}
-              </button>
-            )
-          })}
-          <SuperTasksPanel />
+        {/* Navigation: tabs, with the super-tasks panel set apart at the end */}
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-gray-200 dark:border-gray-700">
+          <nav aria-label="תצוגות ניהול משימות" className="flex max-w-full overflow-x-auto">
+            {TABS.map((tab) => {
+              const Icon = tab.icon
+              const active = activeTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => {
+                    setActiveTab(tab.id)
+                    setSearchParams({ tab: tab.id }, { replace: true })
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-2 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 -mb-px transition-colors',
+                    active
+                      ? 'border-violet-600 text-violet-700 dark:text-violet-300'
+                      : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'
+                  )}
+                >
+                  <Icon className="w-4 h-4" />
+                  {tab.label}
+                </button>
+              )
+            })}
+          </nav>
+          <div className="ms-auto pb-2">
+            <SuperTasksPanel />
+          </div>
         </div>
 
         {/* Tab Content */}

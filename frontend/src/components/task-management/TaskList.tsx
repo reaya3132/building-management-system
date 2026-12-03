@@ -3,12 +3,16 @@ import { useSelector } from 'react-redux'
 import type { RootState } from '../../store'
 import api from '../../lib/api'
 import { avatarUrl } from '../../lib/api'
-import { RefreshCw, User, Plus, Search } from 'lucide-react'
+import { RefreshCw, User } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { formatTaskCode } from '../../lib/taskCode'
 import type { Task, TaskStatus, UserForTask, TaskLabelType } from '../../pages/TaskCalendar'
 import TaskDetailModal from './TaskDetailModal'
 import LinkedTaskBadge from './LinkedTaskBadge'
+import {
+  TaskToolbar, ToolbarSearch, FilterPanel, FilterField, FilterSelect, PrimaryActionButton,
+  type ActiveFilter,
+} from './TaskToolbar'
 import CreateEventModal from './CreateEventModal'
 import TaskEditModal from './TaskEditModal'
 
@@ -142,79 +146,60 @@ export default function TaskList() {
     setSelectedTaskId(task.id)
   }
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-16">
-        <RefreshCw className="w-8 h-8 text-gray-400 animate-spin" />
-      </div>
-    )
+  const activeFilters: ActiveFilter[] = []
+  if (isAdmin && filterUserId) {
+    activeFilters.push({
+      key: 'user',
+      label: `משתמש: ${users.find((u) => u.id === filterUserId)?.full_name ?? filterUserId}`,
+      onRemove: () => setFilterUserId(null),
+    })
+  }
+  if (statusFilter) {
+    activeFilters.push({
+      key: 'status',
+      label: `סטטוס: ${TASK_STATUS_LABELS[statusFilter]}`,
+      onRemove: () => setStatusFilter(''),
+    })
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative">
-          <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="חיפוש משימה..."
-            className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white pr-9 pl-3 py-2 text-sm"
-          />
-        </div>
-        {isAdmin && users.length > 0 && (
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              משתמש:
-            </label>
-            <select
-              value={filterUserId ?? ''}
-              onChange={(e) =>
-                setFilterUserId(e.target.value ? Number(e.target.value) : null)
-              }
-              className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 py-2 text-sm"
-            >
+      <TaskToolbar
+        filters={activeFilters}
+        actions={<PrimaryActionButton label="משימה חדשה" onClick={() => setShowCreateModal(true)} />}
+      >
+        <ToolbarSearch id="task-list-search" value={searchQuery} onChange={setSearchQuery} placeholder="חיפוש משימה..." />
+        <FilterPanel filters={activeFilters}>
+          {isAdmin && users.length > 0 && (
+            <FilterField label="משתמש">
+              <FilterSelect
+                value={filterUserId ?? ''}
+                onChange={(e) => setFilterUserId(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">הכל</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>{u.full_name}</option>
+                ))}
+              </FilterSelect>
+            </FilterField>
+          )}
+          <FilterField label="סטטוס">
+            <FilterSelect value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as TaskStatus | '')}>
               <option value="">הכל</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.full_name}
-                </option>
+              {(Object.keys(TASK_STATUS_LABELS) as TaskStatus[]).map((s) => (
+                <option key={s} value={s}>{TASK_STATUS_LABELS[s]}</option>
               ))}
-            </select>
-          </div>
-        )}
-        <div className="flex items-center gap-2">
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-            סטטוס:
-          </label>
-          <select
-            value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(e.target.value as TaskStatus | '')
-            }
-            className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 py-2 text-sm"
-          >
-            <option value="">הכל</option>
-            {(Object.keys(TASK_STATUS_LABELS) as TaskStatus[]).map((s) => (
-              <option key={s} value={s}>
-                {TASK_STATUS_LABELS[s]}
-              </option>
-            ))}
-          </select>
+            </FilterSelect>
+          </FilterField>
+        </FilterPanel>
+      </TaskToolbar>
+
+      {/* The toolbar stays mounted while a filter change reloads, so the panel stays open. */}
+      {loading ? (
+        <div className="flex justify-center py-16">
+          <RefreshCw className="w-8 h-8 text-gray-400 animate-spin" />
         </div>
-
-        {/* Add Task button */}
-        <button
-          type="button"
-          onClick={() => setShowCreateModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-medium shadow-md hover:shadow-lg transition-all duration-200 text-sm ml-auto"
-        >
-          <Plus className="w-4 h-4" />
-          משימה חדשה
-        </button>
-      </div>
-
+      ) : (
       <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -341,6 +326,7 @@ export default function TaskList() {
           </table>
         </div>
       </div>
+      )}
 
       <TaskDetailModal
         taskId={selectedTaskId}

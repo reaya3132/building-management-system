@@ -3,12 +3,16 @@ import { useSelector } from 'react-redux'
 import type { RootState } from '../../store'
 import api from '../../lib/api'
 import { avatarUrl } from '../../lib/api'
-import { User, RefreshCw, GripVertical, Tag, LayoutGrid, Archive, Plus, CalendarDays } from 'lucide-react'
+import { User, RefreshCw, GripVertical, Tag, LayoutGrid, Archive, CalendarDays } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { getTaskOccurrences, type Task, type TaskStatus, type TaskLabelType, type UserForTask } from '../../pages/TaskCalendar'
 import { isAllDayTask } from '../../lib/taskDisplay'
 import TaskDetailModal from './TaskDetailModal'
 import LinkedTaskBadge from './LinkedTaskBadge'
+import {
+  TaskToolbar, FilterPanel, FilterField, FilterSelect, FilterCheckbox, PrimaryActionButton,
+  toolbarButtonClass, type ActiveFilter,
+} from './TaskToolbar'
 import CreateEventModal from './CreateEventModal'
 import TaskEditModal from './TaskEditModal'
 import ToastNotification, { useToast } from '../ToastNotification'
@@ -396,108 +400,89 @@ export default function TaskBoard() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-16">
-        <RefreshCw className="w-8 h-8 text-gray-400 animate-spin" />
-      </div>
-    )
+  const activeFilters: ActiveFilter[] = []
+  if (isAdmin && filterUserId) {
+    activeFilters.push({
+      key: 'user',
+      label: `משתמש: ${users.find((u) => u.id === filterUserId)?.full_name ?? filterUserId}`,
+      onRemove: () => setFilterUserId(null),
+    })
+  }
+  if (includeArchived) {
+    activeFilters.push({ key: 'archived', label: 'כולל ארכיון', onRemove: () => setIncludeArchived(false) })
   }
 
   return (
     <div className="space-y-4">
       <ToastNotification toast={toast} onClose={hideToast} />
-      {/* Controls row */}
-      <div className="flex flex-wrap items-center gap-3">
+      <TaskToolbar
+        filters={activeFilters}
+        actions={<PrimaryActionButton label="משימה חדשה" onClick={() => setShowCreateModal(true)} />}
+      >
         {/* Group-by toggle */}
-        <div className="flex items-center gap-1 bg-gray-100 dark:bg-gray-700 rounded-xl p-1">
-          <button
-            type="button"
-            onClick={() => setGroupBy('status')}
-            className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all',
-              groupBy === 'status'
-                ? 'bg-white dark:bg-gray-800 text-violet-700 dark:text-violet-300 shadow-sm'
-                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
-            )}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            סטטוס
-          </button>
-          <button
-            type="button"
-            onClick={() => setGroupBy('label')}
-            className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all',
-              groupBy === 'label'
-                ? 'bg-white dark:bg-gray-800 text-violet-700 dark:text-violet-300 shadow-sm'
-                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
-            )}
-          >
-            <Tag className="w-3.5 h-3.5" />
-            תוויות
-          </button>
+        <div className="flex items-center gap-1 h-9 bg-gray-100 dark:bg-gray-800 rounded-lg p-1">
+          {([
+            { value: 'status', label: 'סטטוס', icon: LayoutGrid },
+            { value: 'label', label: 'תוויות', icon: Tag },
+          ] as const).map(({ value, label, icon: Icon }) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={groupBy === value}
+              onClick={() => setGroupBy(value)}
+              className={cn(
+                'inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-sm font-medium transition-colors',
+                groupBy === value
+                  ? 'bg-white dark:bg-gray-700 text-violet-700 dark:text-violet-300 shadow-sm'
+                  : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+              )}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          ))}
         </div>
 
-        {/* User filter (admin only) */}
-        {isAdmin && users.length > 0 && (
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">סינון:</label>
-            <select
-              value={filterUserId ?? ''}
-              onChange={(e) => setFilterUserId(e.target.value ? Number(e.target.value) : null)}
-              className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 py-2 text-sm"
-            >
-              <option value="">הכל</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>{u.full_name}</option>
-              ))}
-            </select>
-          </div>
-        )}
+        <span aria-hidden className="hidden sm:block w-px h-5 mx-1 bg-gray-200 dark:bg-gray-700" />
 
         {/* Today toggle: on shows only today's tasks, off shows all */}
         <button
           type="button"
           aria-pressed={todayOnly}
           onClick={() => setTodayOnly((v) => !v)}
-          className={cn(
-            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-medium border transition-all',
-            todayOnly
-              ? 'bg-violet-600 border-violet-600 text-white shadow-md hover:bg-violet-700'
-              : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-400 hover:border-violet-300 hover:text-violet-700 dark:hover:text-violet-300'
-          )}
+          className={todayOnly
+            ? cn(toolbarButtonClass(), 'bg-violet-600 dark:bg-violet-600 border-violet-600 dark:border-violet-600 text-white dark:text-white hover:bg-violet-700 dark:hover:bg-violet-700')
+            : toolbarButtonClass()}
         >
-          <CalendarDays className="w-3.5 h-3.5" />
+          <CalendarDays className="w-4 h-4" />
           משימות להיום
         </button>
 
-        {/* Archive toggle */}
-        <button
-          type="button"
-          onClick={() => setIncludeArchived((v) => !v)}
-          className={cn(
-            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-medium border transition-all',
-            includeArchived
-              ? 'bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
-              : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-400 hover:border-amber-300 hover:text-amber-700 dark:hover:text-amber-400'
+        <FilterPanel filters={activeFilters}>
+          {isAdmin && users.length > 0 && (
+            <FilterField label="משתמש">
+              <FilterSelect
+                value={filterUserId ?? ''}
+                onChange={(e) => setFilterUserId(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">הכל</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>{u.full_name}</option>
+                ))}
+              </FilterSelect>
+            </FilterField>
           )}
-        >
-          <Archive className="w-3.5 h-3.5" />
-          {includeArchived ? 'מוסתר ארכיון' : 'הצג ארכיון'}
-        </button>
+          <FilterCheckbox label="כלול משימות בארכיון" checked={includeArchived} onChange={setIncludeArchived} />
+        </FilterPanel>
+      </TaskToolbar>
 
-        {/* Add Task button */}
-        <button
-          type="button"
-          onClick={() => setShowCreateModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-medium shadow-md hover:shadow-lg transition-all duration-200 text-sm ml-auto"
-        >
-          <Plus className="w-4 h-4" />
-          משימה חדשה
-        </button>
-      </div>
-
+      {/* The toolbar stays mounted while a filter change reloads, so the panel stays open. */}
+      {loading ? (
+        <div className="flex justify-center py-16">
+          <RefreshCw className="w-8 h-8 text-gray-400 animate-spin" />
+        </div>
+      ) : (
+      <>
       {todayOnly && visibleTasks.length === 0 && (
         <p role="status" className="text-center text-sm text-gray-500 dark:text-gray-400">
           אין משימות להיום
@@ -577,6 +562,8 @@ export default function TaskBoard() {
             )
           })}
         </div>
+      )}
+      </>
       )}
 
       <TaskDetailModal

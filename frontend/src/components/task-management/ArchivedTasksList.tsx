@@ -5,6 +5,10 @@ import api, { getArchivedTasks, restoreTask, avatarUrl } from '../../lib/api'
 import type { ArchivedTaskPreset } from '../../lib/api'
 import { RefreshCw, User, RotateCcw } from 'lucide-react'
 import LinkedTaskBadge from './LinkedTaskBadge'
+import {
+  TaskToolbar, FilterPanel, FilterField, FilterSelect, FilterDateInput, toolbarButtonClass,
+  type ActiveFilter,
+} from './TaskToolbar'
 import { cn } from '../../lib/utils'
 import type { Task, TaskStatus } from '../../pages/TaskCalendar'
 
@@ -112,70 +116,78 @@ export default function ArchivedTasksList() {
     }
   }
 
+  const formatDay = (s: string) => new Date(`${s}T00:00:00`).toLocaleDateString('he-IL')
+
+  // Removers use only plain setters, so "clear all" can run them together.
+  const activeFilters: ActiveFilter[] = []
+  if (activePreset && !dateFrom && !dateTo) {
+    activeFilters.push({
+      key: 'preset',
+      label: `תקופה: ${PRESET_OPTIONS.find((o) => o.value === activePreset)?.label}`,
+      onRemove: () => setActivePreset(null),
+    })
+  }
+  if (dateFrom) {
+    activeFilters.push({ key: 'from', label: `מתאריך: ${formatDay(dateFrom)}`, onRemove: () => setDateFrom('') })
+  }
+  if (dateTo) {
+    activeFilters.push({ key: 'to', label: `עד תאריך: ${formatDay(dateTo)}`, onRemove: () => setDateTo('') })
+  }
+  if (isAdmin && filterUserId) {
+    activeFilters.push({
+      key: 'user',
+      label: `משתמש: ${users.find((u) => u.id === filterUserId)?.full_name ?? filterUserId}`,
+      onRemove: () => setFilterUserId(null),
+    })
+  }
+
   return (
     <div className="space-y-4">
       {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        {/* Preset buttons */}
-        <div className="flex items-center gap-2">
-          {PRESET_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => handlePresetClick(opt.value)}
-              className={cn(
-                'px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200',
-                activePreset === opt.value && !dateFrom && !dateTo
-                  ? 'bg-violet-600 text-white shadow-md'
-                  : 'bg-white/80 dark:bg-gray-800/80 text-gray-700 dark:text-gray-300 hover:bg-violet-50 dark:hover:bg-violet-900/20 hover:text-violet-700 dark:hover:text-violet-300 border border-gray-200 dark:border-gray-600'
-              )}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Custom date range */}
-        <div className="flex items-center gap-2">
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">מ:</label>
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => handleDateChange(e.target.value, dateTo)}
-            className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 py-2 text-sm"
-          />
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">עד:</label>
-          <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => handleDateChange(dateFrom, e.target.value)}
-            className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 py-2 text-sm"
-          />
-        </div>
-
-        {/* Admin user filter */}
-        {isAdmin && users.length > 0 && (
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              משתמש:
-            </label>
-            <select
-              value={filterUserId ?? ''}
-              onChange={(e) =>
-                setFilterUserId(e.target.value ? Number(e.target.value) : null)
-              }
-              className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 py-2 text-sm"
-            >
-              <option value="">הכל</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.full_name}
-                </option>
-              ))}
-            </select>
+      <TaskToolbar filters={activeFilters}>
+        <FilterPanel filters={activeFilters}>
+          <div className="space-y-1.5">
+            <span className="block text-xs font-semibold text-gray-500 dark:text-gray-400">תקופה</span>
+            <div className="flex flex-wrap gap-1.5">
+              {PRESET_OPTIONS.map((opt) => {
+                const selected = activePreset === opt.value && !dateFrom && !dateTo
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handlePresetClick(opt.value)}
+                    className={toolbarButtonClass(selected)}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
           </div>
-        )}
-      </div>
+          <div className="grid grid-cols-2 gap-2">
+            <FilterField label="מתאריך">
+              <FilterDateInput value={dateFrom} onChange={(e) => handleDateChange(e.target.value, dateTo)} />
+            </FilterField>
+            <FilterField label="עד תאריך">
+              <FilterDateInput value={dateTo} onChange={(e) => handleDateChange(dateFrom, e.target.value)} />
+            </FilterField>
+          </div>
+          {isAdmin && users.length > 0 && (
+            <FilterField label="משתמש">
+              <FilterSelect
+                value={filterUserId ?? ''}
+                onChange={(e) => setFilterUserId(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">הכל</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>{u.full_name}</option>
+                ))}
+              </FilterSelect>
+            </FilterField>
+          )}
+        </FilterPanel>
+      </TaskToolbar>
 
       {/* Loading */}
       {loading ? (
