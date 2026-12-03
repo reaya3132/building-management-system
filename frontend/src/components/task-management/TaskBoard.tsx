@@ -3,9 +3,10 @@ import { useSelector } from 'react-redux'
 import type { RootState } from '../../store'
 import api from '../../lib/api'
 import { avatarUrl } from '../../lib/api'
-import { User, RefreshCw, GripVertical, Tag, LayoutGrid, Archive, Plus } from 'lucide-react'
+import { User, RefreshCw, GripVertical, Tag, LayoutGrid, Archive, Plus, CalendarDays } from 'lucide-react'
 import { cn } from '../../lib/utils'
-import type { Task, TaskStatus, TaskLabelType, UserForTask } from '../../pages/TaskCalendar'
+import { getTaskOccurrences, type Task, type TaskStatus, type TaskLabelType, type UserForTask } from '../../pages/TaskCalendar'
+import { isAllDayTask } from '../../lib/taskDisplay'
 import TaskDetailModal from './TaskDetailModal'
 import LinkedTaskBadge from './LinkedTaskBadge'
 import CreateEventModal from './CreateEventModal'
@@ -46,6 +47,30 @@ function formatDate(s: string | null): string {
   }
 }
 
+type Occurrence = ReturnType<typeof getTaskOccurrences>[number]
+
+/** The occurrence of each task that falls on `now`'s calendar day, keyed by task id.
+ * Covers recurring and multi-day tasks; tasks without dates are never included. */
+function occurrencesOnDay(tasks: Task[], now: Date): Map<number, Occurrence> {
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const dayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  const result = new Map<number, Occurrence>()
+  for (const task of tasks) {
+    const [occurrence] = getTaskOccurrences(task, dayStart, dayEnd)
+    if (occurrence) result.set(task.id, occurrence)
+  }
+  return result
+}
+
+/** Card time line in the "today" view: the hours, with dates when it spans several days. */
+function formatTodayTime(task: Task, { start, end }: Occurrence): string {
+  if (isAllDayTask(task)) return 'כל היום'
+  const time = (d: Date) => d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })
+  if (start.toDateString() === end.toDateString()) return `${time(start)}–${time(end)}`
+  const dateTime = (d: Date) => `${d.toLocaleDateString('he-IL', { day: 'numeric', month: 'short' })} ${time(d)}`
+  return `${dateTime(start)} – ${dateTime(end)}`
+}
+
 export default function TaskBoard() {
   const me = useSelector((state: RootState) => state.auth.me)
   const isAdmin = me?.role === 'Admin'
@@ -56,6 +81,8 @@ export default function TaskBoard() {
   const [filterUserId, setFilterUserId] = useState<number | null>(null)
   const [groupBy, setGroupBy] = useState<'status' | 'label'>('status')
   const [includeArchived, setIncludeArchived] = useState(false)
+  // Not persisted: the board always opens on all tasks.
+  const [todayOnly, setTodayOnly] = useState(false)
   const [draggedTask, setDraggedTask] = useState<Task | null>(null)
   const [draggedOverKey, setDraggedOverKey] = useState<string | null>(null)
   const [updatingId, setUpdatingId] = useState<number | null>(null)
@@ -245,9 +272,13 @@ export default function TaskBoard() {
 
   // ── Grouping helpers ───────────────────────────────────────────────────────
 
+  // Recomputed on every render, so the background refresh also rolls over at midnight.
+  const todayOccurrences = todayOnly ? occurrencesOnDay(tasks, new Date()) : null
+  const visibleTasks = todayOccurrences ? tasks.filter((t) => todayOccurrences.has(t.id)) : tasks
+
   const tasksByStatus = STATUS_ORDER.reduce(
     (acc, status) => {
-      acc[status] = tasks.filter((t) => (t.status || 'pending') === status)
+      acc[status] = visibleTasks.filter((t) => (t.status || 'pending') === status)
       return acc
     },
     {} as Record<TaskStatus, Task[]>
@@ -262,8 +293,8 @@ export default function TaskBoard() {
     (acc, col) => {
       acc[col.id ?? UNLABELED_ID] =
         col.id === null
-          ? tasks.filter((t) => !t.labels || t.labels.length === 0)
-          : tasks.filter((t) => t.labels?.some((l) => l.id === col.id))
+          ? visibleTasks.filter((t) => !t.labels || t.labels.length === 0)
+          : visibleTasks.filter((t) => t.labels?.some((l) => l.id === col.id))
       return acc
     },
     {} as Record<number, Task[]>
@@ -278,6 +309,7 @@ export default function TaskBoard() {
     const avatarSrc = avatarUrl(task.assigned_user_avatar)
     const isDragging = draggedTask?.id === task.id
     const isUpdating = updatingId === task.id
+    const todayOccurrence = todayOccurrences?.get(task.id)
 
     return (
       <div
@@ -352,7 +384,9 @@ export default function TaskBoard() {
           </div>
           {(task.start_time || task.end_time) && (
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              {formatDate(task.end_time ?? task.start_time)}
+              {todayOccurrence
+                ? formatTodayTime(task, todayOccurrence)
+                : formatDate(task.end_time ?? task.start_time)}
             </p>
           )}
         </div>
@@ -422,6 +456,22 @@ export default function TaskBoard() {
           </div>
         )}
 
+        {/* Today toggle: on shows only today's tasks, off shows all */}
+        <button
+          type="button"
+          aria-pressed={todayOnly}
+          onClick={() => setTodayOnly((v) => !v)}
+          className={cn(
+            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-medium border transition-all',
+            todayOnly
+              ? 'bg-violet-600 border-violet-600 text-white shadow-md hover:bg-violet-700'
+              : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-400 hover:border-violet-300 hover:text-violet-700 dark:hover:text-violet-300'
+          )}
+        >
+          <CalendarDays className="w-3.5 h-3.5" />
+          משימות להיום
+        </button>
+
         {/* Archive toggle */}
         <button
           type="button"
@@ -447,6 +497,12 @@ export default function TaskBoard() {
           משימה חדשה
         </button>
       </div>
+
+      {todayOnly && visibleTasks.length === 0 && (
+        <p role="status" className="text-center text-sm text-gray-500 dark:text-gray-400">
+          אין משימות להיום
+        </p>
+      )}
 
       {/* ── Status board ────────────────────────────────────────────────────── */}
       {groupBy === 'status' && (
