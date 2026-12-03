@@ -22,7 +22,7 @@ import { PermissionGuard } from '../components/ui/PermissionGuard'
 import OutlookMobileCalendar, { type MobileCalendarView } from '../components/task-management/OutlookMobileCalendar'
 import BacklogPanel from '../components/task-management/BacklogPanel'
 import {
-  TaskToolbar, ActiveFilterChips, ToolbarSearch, FilterPanel, FilterField, FilterSelect, FilterCheckbox,
+  TaskToolbar, InToolbarSlot, ActiveFilterChips, ToolbarSearch, FilterPanel, FilterField, FilterSelect, FilterCheckbox,
   SegmentedControl, toolbarButtonClass, type ActiveFilter,
 } from '../components/task-management/TaskToolbar'
 import CreateTaskModal, { type CreateTaskDefaults } from '../components/task-management/CreateTaskModal'
@@ -1550,10 +1550,12 @@ export default function TaskCalendar({
         )}
 
         {isMobile ? (
-          <div className="space-y-2">
-            {outlookControls && <div className="flex items-center gap-2 justify-end">{outlookControls}</div>}
-            <ActiveFilterChips filters={mobileFilters} />
-          </div>
+          <InToolbarSlot>
+            <div className="space-y-2">
+              {outlookControls && <div className="flex items-center gap-2 justify-end">{outlookControls}</div>}
+              <ActiveFilterChips filters={mobileFilters} />
+            </div>
+          </InToolbarSlot>
         ) : (
           <TaskToolbar filters={activeFilters} secondary={outlookControls}>
             <ToolbarSearch id="task-search" value={searchQuery} onChange={setSearchQuery} placeholder="חיפוש משימות..." />
