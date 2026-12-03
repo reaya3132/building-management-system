@@ -50,7 +50,7 @@ const renderScreen = (node: React.ReactElement) =>
   )
 
 const lastTaskParams = () =>
-  vi.mocked(api.get).mock.calls.filter(([url]) => url === '/tasks/').at(-1)?.[1]?.params
+  vi.mocked(api.get).mock.calls.filter(([url]) => url === '/tasks/').slice(-1)[0]?.[1]?.params
 
 const openPanel = async (name: RegExp) => {
   await userEvent.click(await screen.findByRole('button', { name }))
@@ -84,6 +84,16 @@ describe('board toolbar', () => {
     expect(chips()).toBeNull()
   })
 
+  it('switches column grouping from the same panel, without counting it as a filter', async () => {
+    renderScreen(<TaskBoard />)
+    expect(await screen.findByRole('heading', { name: 'טופלה' })).toBeTruthy()
+    const panel = await openPanel(/^סינון/)
+    await userEvent.click(within(panel).getByRole('button', { name: 'תוויות' }))
+    expect(await screen.findByRole('heading', { name: 'ללא תווית' })).toBeTruthy()
+    expect(chips()).toBeNull()
+    expect(screen.getByRole('button', { name: 'משימות להיום' })).toBeTruthy()
+  })
+
   it('closes the panel on Escape and keeps the filter chip', async () => {
     renderScreen(<TaskBoard />)
     const panel = await openPanel(/^סינון/)
@@ -112,7 +122,7 @@ describe('list toolbar', () => {
 })
 
 describe('archive toolbar', () => {
-  const lastArchiveParams = () => vi.mocked(getArchivedTasks).mock.calls.at(-1)?.[0]
+  const lastArchiveParams = () => vi.mocked(getArchivedTasks).mock.calls.slice(-1)[0]?.[0]
 
   it('shows the default period as a chip that can be removed', async () => {
     renderScreen(<ArchivedTasksList />)
@@ -150,9 +160,8 @@ describe('calendar toolbar', () => {
     const filters = await openPanel(/^סינון/)
     await userEvent.click(within(filters).getByLabelText('כלול משימות בארכיון'))
     await waitFor(() => expect(lastTaskParams()).toHaveProperty('include_archived', true))
-    await userEvent.keyboard('{Escape}')
 
-    const display = await openPanel(/^תצוגה/)
+    const display = within(filters).getByRole('region', { name: 'תצוגה' })
     for (const name of ['לועזי', 'עברי', 'עברי ולועזי']) {
       expect(within(display).getByRole('button', { name })).toBeTruthy()
     }

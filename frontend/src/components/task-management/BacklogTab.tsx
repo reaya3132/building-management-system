@@ -130,14 +130,14 @@ export default function BacklogTab({ refreshSignal }: BacklogTabProps) {
   }
 
   return (
-    <div className="space-y-4" dir="rtl">
+    <div className="space-y-3" dir="rtl">
       {/* Header */}
       <TaskToolbar
-        actions={<PrimaryActionButton label="משימה חדשה ל-Backlog" onClick={() => setShowCreateModal(true)} />}
+        primary={<PrimaryActionButton label="משימה חדשה ל-Backlog" onClick={() => setShowCreateModal(true)} />}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 px-1">
           <ListTodo className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">Backlog</h2>
+          <h2 className="text-sm font-bold text-gray-900 dark:text-white">Backlog</h2>
           <span className="text-xs font-bold rounded-full px-2 py-0.5 min-w-[20px] text-center bg-indigo-600 text-white">
             {backlogTasks.length}
           </span>

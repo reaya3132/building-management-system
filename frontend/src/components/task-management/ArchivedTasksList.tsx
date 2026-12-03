@@ -142,7 +142,7 @@ export default function ArchivedTasksList() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Filters */}
       <TaskToolbar filters={activeFilters}>
         <FilterPanel filters={activeFilters}>
@@ -157,7 +157,8 @@ export default function ArchivedTasksList() {
                     type="button"
                     aria-pressed={selected}
                     onClick={() => handlePresetClick(opt.value)}
-                    className={toolbarButtonClass(selected)}
+                    // Inside the panel the unselected options keep a frame, so they read as choices.
+                    className={cn(toolbarButtonClass(selected), !selected && 'border-gray-200 dark:border-gray-700')}
                   >
                     {opt.label}
                   </button>

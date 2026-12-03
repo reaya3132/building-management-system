@@ -163,10 +163,10 @@ export default function TaskList() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <TaskToolbar
         filters={activeFilters}
-        actions={<PrimaryActionButton label="משימה חדשה" onClick={() => setShowCreateModal(true)} />}
+        primary={<PrimaryActionButton label="משימה חדשה" onClick={() => setShowCreateModal(true)} />}
       >
         <ToolbarSearch id="task-list-search" value={searchQuery} onChange={setSearchQuery} placeholder="חיפוש משימה..." />
         <FilterPanel filters={activeFilters}>

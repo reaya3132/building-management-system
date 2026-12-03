@@ -1,7 +1,8 @@
 /**
  * Shared toolbar of the task screens (board, calendar, list, backlog, archive):
- * view controls and search at the start, the primary action at the end, filters
- * collected in a panel, and a removable chip for every active filter.
+ * one row (a prominent primary action, then search, quiet secondary buttons and
+ * one filter panel that also holds view settings) with a removable chip per
+ * active filter.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plus, Search, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
@@ -14,16 +15,16 @@ export interface ActiveFilter {
 }
 
 const CONTROL_BASE =
-  'inline-flex items-center gap-2 h-9 px-3 rounded-lg border text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50'
+  'inline-flex items-center gap-2 h-9 px-3 rounded-lg border border-transparent text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50'
 const CONTROL_IDLE =
-  'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700/60'
+  'text-gray-600 dark:text-gray-300 hover:bg-gray-200/60 dark:hover:bg-gray-700/60 hover:text-gray-900 dark:hover:text-white'
 
-/** Class of a secondary toolbar button; `active` marks an open or switched-on one. */
+/** Class of a quiet secondary button (no frame until hovered); `active` marks an open or switched-on one. */
 export function toolbarButtonClass(active = false): string {
   return cn(
     CONTROL_BASE,
     active
-      ? 'bg-violet-50 dark:bg-violet-900/30 border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300'
+      ? 'bg-violet-100/80 dark:bg-violet-900/40 border-violet-200 dark:border-violet-800 text-violet-800 dark:text-violet-200'
       : CONTROL_IDLE,
   )
 }
@@ -32,23 +33,34 @@ const FIELD_CLASS =
   'w-full h-9 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/40'
 
 export function TaskToolbar({
+  primary,
   children,
-  actions,
+  secondary,
   filters = [],
 }: {
+  /** The screen's main action, first in the group. */
+  primary?: ReactNode
   children?: ReactNode
-  actions?: ReactNode
+  /** Less frequent actions, last in the group. */
+  secondary?: ReactNode
   filters?: ActiveFilter[]
 }) {
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex max-w-full flex-wrap items-center gap-1.5">
+        {primary}
+        {primary && children && <ToolbarDivider />}
         {children}
-        {actions && <div className="flex flex-wrap items-center gap-2 ms-auto">{actions}</div>}
+        {secondary && (primary || children) && <ToolbarDivider />}
+        {secondary}
       </div>
       <ActiveFilterChips filters={filters} />
     </div>
   )
+}
+
+function ToolbarDivider() {
+  return <span aria-hidden className="hidden sm:block w-px h-5 mx-1 bg-gray-300/70 dark:bg-gray-700" />
 }
 
 export function ActiveFilterChips({ filters }: { filters: ActiveFilter[] }) {
@@ -76,7 +88,7 @@ export function ActiveFilterChips({ filters }: { filters: ActiveFilter[] }) {
 }
 
 /** A button that opens a panel; closes on outside click or Escape. */
-export function ToolbarPopover({
+function ToolbarPopover({
   label,
   icon: Icon,
   badge = 0,
@@ -122,7 +134,7 @@ export function ToolbarPopover({
         <Icon className="w-4 h-4" />
         {label}
         {badge > 0 && (
-          <span className="min-w-[1.25rem] rounded-full bg-violet-600 text-white text-[11px] leading-5 text-center px-1">
+          <span className="min-w-[1.25rem] rounded-full bg-violet-200 dark:bg-violet-800 text-violet-800 dark:text-violet-100 text-[11px] leading-5 text-center px-1">
             {badge}
           </span>
         )}
@@ -131,7 +143,7 @@ export function ToolbarPopover({
         <div
           role="dialog"
           aria-label={label}
-          className="absolute start-0 top-full mt-2 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 shadow-xl"
+          className="absolute start-0 top-full mt-2 z-30 w-72 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto space-y-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 shadow-xl"
         >
           {children}
         </div>
@@ -140,7 +152,17 @@ export function ToolbarPopover({
   )
 }
 
-export function FilterPanel({ filters, children }: { filters: ActiveFilter[]; children: ReactNode }) {
+/** The single filter button: filters first, then (optionally) view settings. */
+export function FilterPanel({
+  filters,
+  children,
+  view,
+}: {
+  filters: ActiveFilter[]
+  children: ReactNode
+  /** Settings of how tasks are shown; they don't count as active filters. */
+  view?: ReactNode
+}) {
   return (
     <ToolbarPopover label="סינון" icon={SlidersHorizontal} badge={filters.length}>
       {children}
@@ -148,12 +170,55 @@ export function FilterPanel({ filters, children }: { filters: ActiveFilter[]; ch
         <button
           type="button"
           onClick={() => filters.forEach((filter) => filter.onRemove())}
-          className="w-full border-t border-gray-100 dark:border-gray-700 pt-3 text-sm font-medium text-violet-700 dark:text-violet-300 hover:underline"
+          className="block text-sm font-medium text-violet-700 dark:text-violet-300 hover:underline"
         >
           נקה את כל המסננים
         </button>
       )}
+      {view && (
+        <section aria-label="תצוגה" className="space-y-3 border-t border-gray-100 dark:border-gray-700 pt-3">
+          <h3 className="text-sm font-semibold text-gray-900 dark:text-white">תצוגה</h3>
+          {view}
+        </section>
+      )}
     </ToolbarPopover>
+  )
+}
+
+/** One-of-several choice inside the filter panel. */
+export function SegmentedControl<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: T
+  options: readonly { value: T; label: string }[]
+  onChange: (value: T) => void
+}) {
+  return (
+    <div className="space-y-1.5">
+      <span className="block text-xs font-semibold text-gray-500 dark:text-gray-400">{label}</span>
+      <div role="group" aria-label={label} className="flex rounded-lg bg-gray-100 dark:bg-gray-700/50 p-1">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={value === option.value}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              'flex-auto px-2 py-1.5 text-xs font-medium rounded-md transition-colors',
+              value === option.value
+                ? 'bg-white dark:bg-gray-800 text-violet-700 dark:text-violet-300 shadow-sm'
+                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white',
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 
