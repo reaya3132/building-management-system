@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useSelector } from 'react-redux'
 import type { RootState } from '../../store'
 import { Zap, Plus, X, ChevronDown } from 'lucide-react'
@@ -115,10 +116,10 @@ export default function SuperTasksPanel() {
           type="button"
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            'inline-flex items-center gap-2 px-4 py-2 rounded-xl font-medium text-sm border-2 transition-all shadow-sm',
+            'inline-flex items-center gap-2 h-9 px-3 rounded-lg font-medium text-sm border transition-colors',
             open
               ? 'bg-red-600 text-white border-red-600'
-              : 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
+              : 'bg-white dark:bg-gray-800 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-900/20'
           )}
         >
           <Zap className="w-4 h-4" />
@@ -136,7 +137,7 @@ export default function SuperTasksPanel() {
 
         {/* Dropdown */}
         {open && (
-          <div className="absolute top-full mt-2 right-0 z-50 w-72 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-700 rounded-xl shadow-xl overflow-hidden">
+          <div className="absolute top-full mt-2 end-0 z-50 w-72 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-700 rounded-xl shadow-xl overflow-hidden">
             <div className="max-h-80 overflow-y-auto">
               {loading ? (
                 <div className="px-4 py-3 text-sm text-gray-400">טוען...</div>
@@ -207,8 +208,8 @@ export default function SuperTasksPanel() {
         )}
       </div>
 
-      {/* Task detail modal */}
-      {selectedTaskId !== null && (
+      {/* Task detail modal — portaled so the page's sticky header can't trap it below the app chrome */}
+      {selectedTaskId !== null && createPortal(
         <TaskDetailModal
           taskId={selectedTaskId}
           initialTask={selectedTask ?? undefined}
@@ -228,7 +229,8 @@ export default function SuperTasksPanel() {
             setSelectedTaskId(null)
             setSelectedTask(null)
           }}
-        />
+        />,
+        document.body,
       )}
     </>
   )
