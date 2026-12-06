@@ -325,7 +325,7 @@ function CollectionTaskDetailBody({ state, embedded }: { state: CollectionTaskDe
           </div>
 
           {tab === 'details' && (
-            <DetailsTab task={task} can={can} busy={busy} apply={apply} allowExport={!embedded} />
+            <DetailsTab task={task} can={can} busy={busy} apply={apply} onChanged={refresh} allowExport={!embedded} />
           )}
           {tab === 'amounts' && (
             <CollectionAmountsPanel task={task} canChange={can.canChangeAmounts} lockReason={lockReason} onChanged={refresh} />
@@ -358,9 +358,11 @@ interface DetailsTabProps {
   apply: (action: () => Promise<CollectionTaskDetail>, fallback: string) => Promise<boolean>
   /** The PDF statement export (opens its own modal); off inside the notification center. */
   allowExport?: boolean
+  /** Refreshes the task (e.g. after an export stored a file). */
+  onChanged?: () => void
 }
 
-function DetailsTab({ task, can, busy, apply, allowExport = true }: DetailsTabProps) {
+function DetailsTab({ task, can, busy, apply, onChanged, allowExport = true }: DetailsTabProps) {
   const [editing, setEditing] = useState(false)
   const [moving, setMoving] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -448,7 +450,7 @@ function DetailsTab({ task, can, busy, apply, allowExport = true }: DetailsTabPr
       </div>
       {/* The statement exists for ledgers only (the server rejects any other type). */}
       {allowExport && exporting && task.collection_type === 'ledger' && (
-        <StatementExportModal task={task} isOpen onClose={() => setExporting(false)} />
+        <StatementExportModal task={task} isOpen onClose={() => setExporting(false)} onSaved={onChanged} />
       )}
     </div>
   )

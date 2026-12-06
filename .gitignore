@@ -237,3 +237,6 @@ backend/uploads/
 backend/certificates/
 certificates/
 *.crt
+
+# Company stamp: kept in private S3, never in git
+backend/assets/company_stamp.png

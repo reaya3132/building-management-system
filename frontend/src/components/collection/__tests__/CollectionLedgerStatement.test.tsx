@@ -26,6 +26,7 @@ const baseTask: CollectionTaskDetail = {
 const api = vi.hoisted(() => ({
   get: vi.fn(),
   statementPdf: vi.fn(),
+  saveStatement: vi.fn(),
   update: vi.fn(),
   updateLedgerItem: vi.fn(),
   addLedgerItem: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('../../../lib/collectionApi', () => ({
     vatRate: vi.fn(async () => '0.1800'),
     get: api.get,
     statementPdf: api.statementPdf,
+    saveStatement: api.saveStatement,
     update: api.update,
     updateLedgerItem: api.updateLedgerItem,
     addLedgerItem: api.addLedgerItem,
@@ -76,6 +78,7 @@ function renderModal() {
 beforeEach(() => {
   vi.clearAllMocks()
   api.statementPdf.mockResolvedValue(new Blob(['%PDF'], { type: 'application/pdf' }))
+  api.saveStatement.mockResolvedValue({ id: 1, file_name: 'x.pdf', file_url: '/x.pdf' })
   URL.createObjectURL = vi.fn(() => 'blob:preview')
   URL.revokeObjectURL = vi.fn()
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
@@ -167,6 +170,9 @@ describe('export window', () => {
     await user.click(screen.getByRole('button', { name: /^ייצוא PDF/ }))
     await waitFor(() => expect(api.statementPdf).toHaveBeenLastCalledWith(7, expected))
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled()
+    // Exporting stores the document among the task's files; the preview did not.
+    expect(api.saveStatement).toHaveBeenCalledTimes(1)
+    expect(api.saveStatement).toHaveBeenCalledWith(7, expected)
 
     for (const mutation of [api.update, api.updateLedgerItem, api.addLedgerItem, api.archiveLedgerItem]) {
       expect(mutation).not.toHaveBeenCalled()

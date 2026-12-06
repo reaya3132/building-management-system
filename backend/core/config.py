@@ -175,6 +175,13 @@ class Settings(BaseModel):
 
     FILE_UPLOAD_DIR: str = os.getenv("FILE_UPLOAD_DIR", "./uploads")
 
+    # Contact phone printed at the bottom of the collection statement PDF
+    COMPANY_PHONE: str = os.getenv("COMPANY_PHONE", "")
+    # S3 key of the company stamp (private object); empty: the local assets file
+    COMPANY_STAMP_S3_KEY: str = os.getenv("COMPANY_STAMP_S3_KEY", "")
+    # S3 key of the company logo; empty: the local assets file
+    COMPANY_LOGO_S3_KEY: str = os.getenv("COMPANY_LOGO_S3_KEY", "")
+
     # AWS S3 configuration (for documents and project images)
     AWS_ACCESS_KEY_ID: str | None = os.getenv("AWS_ACCESS_KEY_ID")
     AWS_SECRET_ACCESS_KEY: str | None = os.getenv("AWS_SECRET_ACCESS_KEY")
