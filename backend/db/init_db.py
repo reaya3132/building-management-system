@@ -15,6 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from backend.db.base import Base
+from backend.db.schema_check import verify_schema
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +28,9 @@ _ADDITIVE_MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS building_id INTEGER REFERENCES buildings(id)",
     "CREATE INDEX IF NOT EXISTS ix_tasks_apartment_id ON tasks (apartment_id)",
     "CREATE INDEX IF NOT EXISTS ix_tasks_building_id ON tasks (building_id)",
-    # Reception-desk projects grouping buildings (buildings table pre-exists).
-    "ALTER TABLE buildings ADD COLUMN IF NOT EXISTS project_id INTEGER REFERENCES building_projects(id)",
-    "CREATE INDEX IF NOT EXISTS ix_buildings_project_id ON buildings (project_id)",
+    # NOTE: buildings.project_id is NOT managed here. Its link to projects is
+    # created by backend/migrations/buildings_link_to_projects.sql and verified
+    # at startup by backend.db.schema_check (the server refuses to start without it).
     # WhatsApp-style chat: "edited" timestamp on a task message (task_messages pre-exists).
     # The task_message_reads table itself is a NEW table, so create_all provisions it.
     "ALTER TABLE task_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMP",
@@ -137,6 +138,12 @@ async def init_database(engine: AsyncEngine):
     existing table; ``_apply_additive_migrations`` fills that gap for a small set of
     additive columns. Larger schema changes still run from backend/migrations/ manually.
     """
+    # Verify the schema first, before create_all or any additive statement, so
+    # the server never touches a database that has not been migrated. A
+    # mismatch raises and stops startup.
+    async with engine.connect() as conn:
+        await verify_schema(conn)
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await _apply_additive_migrations(conn)

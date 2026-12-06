@@ -585,7 +585,8 @@ export interface Building {
   name: string
   address: string | null
   compound_name: string | null
-  project_id: number | null
+  /** Parent project (פרויקט על) — fixed at creation, never changes. */
+  project_id: number
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
@@ -599,7 +600,7 @@ export interface BuildingListItem {
   name: string
   address: string | null
   compound_name: string | null
-  project_id: number | null
+  project_id: number
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
@@ -611,7 +612,7 @@ export interface BuildingCreate {
   name: string
   address?: string | null
   compound_name?: string | null
-  project_id?: number | null
+  project_id: number
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
@@ -619,14 +620,7 @@ export interface BuildingCreate {
   first_unit_number?: number
 }
 
-export interface BuildingProject {
-  id: number
-  name: string
-  description: string | null
-  created_at: string
-  buildings: BuildingListItem[]
-}
-
+/** A parent project (פרויקט על) as shown at the reception desk (read-only). */
 export interface BuildingProjectListItem {
   id: number
   name: string
@@ -635,21 +629,11 @@ export interface BuildingProjectListItem {
   buildings_count: number
 }
 
-export interface BuildingProjectCreate {
-  name: string
-  description?: string | null
-}
-
-export interface BuildingProjectUpdate {
-  name?: string
-  description?: string | null
-}
-
+/** Editable building fields. There is no project_id: a building's project is fixed. */
 export interface BuildingUpdate {
   name?: string
   address?: string | null
   compound_name?: string | null
-  project_id?: number | null
   floors_count?: number
   units_per_floor?: number
   has_common_areas?: boolean

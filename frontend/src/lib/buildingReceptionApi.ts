@@ -12,12 +12,8 @@ import type {
   AuthorizedVehicleCreate,
   AuthorizedVehicleUpdate,
   Building,
-  BuildingCreate,
   BuildingListItem,
-  BuildingProject,
-  BuildingProjectCreate,
   BuildingProjectListItem,
-  BuildingProjectUpdate,
   BuildingReceptionTaskCreate,
   BuildingUpdate,
   Delivery,
@@ -49,25 +45,12 @@ const BASE = '/building-reception'
  * convention already established by `apiClient.ts`.
  */
 export class BuildingReceptionAPI {
-  // ---- Projects -------------------------------------------------------------
+  // ---- Projects (read-only: parent projects that own buildings) -------------
+  // Projects and buildings are created/deleted in the projects area only.
 
   static async listProjects(): Promise<BuildingProjectListItem[]> {
     const { data } = await api.get<BuildingProjectListItem[]>(`${BASE}/projects`)
     return data
-  }
-
-  static async createProject(payload: BuildingProjectCreate): Promise<BuildingProject> {
-    const { data } = await api.post<BuildingProject>(`${BASE}/projects`, payload)
-    return data
-  }
-
-  static async updateProject(projectId: number, changes: BuildingProjectUpdate): Promise<BuildingProject> {
-    const { data } = await api.put<BuildingProject>(`${BASE}/projects/${projectId}`, changes)
-    return data
-  }
-
-  static async deleteProject(projectId: number): Promise<void> {
-    await api.delete(`${BASE}/projects/${projectId}`)
   }
 
   // ---- Buildings ------------------------------------------------------------
@@ -82,18 +65,10 @@ export class BuildingReceptionAPI {
     return data
   }
 
-  static async createBuilding(payload: BuildingCreate): Promise<Building> {
-    const { data } = await api.post<Building>(`${BASE}/buildings`, payload)
-    return data
-  }
-
+  /** Edit a building's details. Its project is fixed and cannot be sent. */
   static async updateBuilding(buildingId: number, changes: BuildingUpdate): Promise<Building> {
     const { data } = await api.put<Building>(`${BASE}/buildings/${buildingId}`, changes)
     return data
-  }
-
-  static async deleteBuilding(buildingId: number): Promise<void> {
-    await api.delete(`${BASE}/buildings/${buildingId}`)
   }
 
   // ---- Apartments -----------------------------------------------------------

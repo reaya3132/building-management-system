@@ -11,6 +11,7 @@ from httpx import AsyncClient
 
 from backend.models.user import User
 from backend.core.security import hash_password
+from backend.tests.building_helpers import create_building, create_project, db_from_client
 
 BASE = "/api/v1/building-reception"
 IAM = "/api/v1/iam"
@@ -46,20 +47,20 @@ async def superadmin_token(test_client: AsyncClient, superadmin_user: User) -> s
     return response.json()["access_token"]
 
 
-async def _create_building(client: AsyncClient, token: str, *, name: str) -> dict:
-    response = await client.post(
-        f"{BASE}/buildings",
-        headers=_auth(token),
-        json={
-            "name": name,
-            "floors_count": 1,
-            "units_per_floor": 2,
-            "has_common_areas": False,
-            "first_unit_number": 1,
-        },
+async def _create_building(
+    client: AsyncClient, token: str, *, name: str, project_id: int | None = None
+) -> dict:
+    return await create_building(
+        client,
+        token,
+        project_id=project_id,
+        name=name,
+        address=None,
+        compound_name=None,
+        floors_count=1,
+        units_per_floor=2,
+        has_common_areas=False,
     )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 @pytest.mark.asyncio
@@ -280,43 +281,30 @@ class TestPerBuildingReception:
     ):
         """A member scoped to a building in project X gets 404 for a project Y
         that holds no building they can access (no name/description leak)."""
-        project_x = await test_client.post(
-            f"{BASE}/projects", headers=_auth(admin_token), json={"name": "מתחם X"}
-        )
-        assert project_x.status_code == 200, project_x.text
-        project_y = await test_client.post(
-            f"{BASE}/projects", headers=_auth(admin_token), json={"name": "מתחם Y"}
-        )
-        assert project_y.status_code == 200, project_y.text
+        db = await db_from_client(test_client)
+        project_x = await create_project(db, name="מתחם X")
+        project_y = await create_project(db, name="מתחם Y")
 
-        building_x = await test_client.post(
-            f"{BASE}/buildings",
-            headers=_auth(admin_token),
-            json={
-                "name": "בניין ב-X",
-                "project_id": project_x.json()["id"],
-                "floors_count": 1,
-                "units_per_floor": 1,
-                "has_common_areas": False,
-                "first_unit_number": 1,
-            },
+        building_x = await _create_building(
+            test_client, admin_token, name="בניין ב-X", project_id=project_x.id
         )
-        assert building_x.status_code == 200, building_x.text
+        # Project Y holds a building the member is NOT granted.
+        await _create_building(test_client, admin_token, name="בניין ב-Y", project_id=project_y.id)
 
         await test_client.post(
             f"{IAM}/users/{member_user.id}/building-reception",
             headers=_auth(admin_token),
-            json={"building_id": building_x.json()["id"], "actions": ["read"]},
+            json={"building_id": building_x["id"], "actions": ["read"]},
         )
 
         # Project X (contains an accessible building) is readable.
         ok = await test_client.get(
-            f"{BASE}/projects/{project_x.json()['id']}", headers=_auth(member_token)
+            f"{BASE}/projects/{project_x.id}", headers=_auth(member_token)
         )
         assert ok.status_code == 200, ok.text
         # Project Y (no accessible building) is hidden as 404.
         hidden = await test_client.get(
-            f"{BASE}/projects/{project_y.json()['id']}", headers=_auth(member_token)
+            f"{BASE}/projects/{project_y.id}", headers=_auth(member_token)
         )
         assert hidden.status_code == 404, hidden.text
 

@@ -90,8 +90,6 @@ vi.mock('../../lib/buildingReceptionApi', () => {
   const api = {
     listBuildings: vi.fn(),
     getBuilding: vi.fn(),
-    createBuilding: vi.fn(),
-    deleteBuilding: vi.fn(),
     getApartment: vi.fn(),
     listApartmentTasks: vi.fn(),
     listApartmentArchivedTasks: vi.fn(),
@@ -107,8 +105,6 @@ import BuildingReceptionAPI from '../../lib/buildingReceptionApi'
 const mockedApi = BuildingReceptionAPI as unknown as {
   listBuildings: ReturnType<typeof vi.fn>
   getBuilding: ReturnType<typeof vi.fn>
-  createBuilding: ReturnType<typeof vi.fn>
-  deleteBuilding: ReturnType<typeof vi.fn>
   getApartment: ReturnType<typeof vi.fn>
   listApartmentTasks: ReturnType<typeof vi.fn>
   listTaskAssignees: ReturnType<typeof vi.fn>
@@ -117,8 +113,6 @@ const mockedApi = BuildingReceptionAPI as unknown as {
 }
 
 const renderPage = (role: 'Admin' | 'Member' = 'Admin') => {
-  // The desk gates building/project management on an Admin role, so the store
-  // must expose the current user's role for the create/delete controls.
   const store = configureStore({
     reducer: { buildingReception, auth },
     preloadedState: {
@@ -154,7 +148,6 @@ beforeEach(() => {
   ])
   mockedApi.listBuildings.mockResolvedValue([buildingListItem])
   mockedApi.getBuilding.mockResolvedValue(building)
-  mockedApi.createBuilding.mockResolvedValue({ ...building, id: 2, name: 'בניין חדש' })
   mockedApi.getApartment.mockResolvedValue(apartmentDetail)
   mockedApi.listApartmentTasks.mockResolvedValue([])
   mockedApi.listTaskAssignees.mockResolvedValue([])
@@ -183,37 +176,26 @@ describe('BuildingReceptionDesk', () => {
     fireEvent.click(screen.getByText('ריק'))
 
     await waitFor(() => {
-      expect(screen.getByText(/אין בניינים בפרויקט/)).toBeInTheDocument()
+      expect(screen.getByText('אין בניינים להצגה בפרויקט זה.')).toBeInTheDocument()
     })
   })
 
-  it('deletes the active building after an explicit confirmation', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    mockedApi.deleteBuilding.mockResolvedValue(undefined)
-    renderPage()
+  it.each(['Admin', 'Member'] as const)(
+    'offers no project/building create, edit or delete controls at the desk (%s)',
+    async (role) => {
+      renderPage(role)
+      await waitFor(() => expect(mockedApi.getBuilding).toHaveBeenCalled())
+      await screen.findByText(/מבט-על מתחם/)
 
-    // The first project is selected by default and its building opens.
-    await waitFor(() => expect(mockedApi.getBuilding).toHaveBeenCalled())
-    const deleteButton = await screen.findByRole('button', { name: /מחיקת הבניין/ })
-    fireEvent.click(deleteButton)
-
-    expect(confirmSpy).toHaveBeenCalled()
-    await waitFor(() => {
-      expect(mockedApi.deleteBuilding).toHaveBeenCalledWith(1)
-    })
-  })
-
-  it('hides the building/project controls from a non-admin desk operator', async () => {
-    renderPage('Member')
-    await waitFor(() => expect(mockedApi.getBuilding).toHaveBeenCalled())
-    await screen.findByText(/מבט-על מתחם/)
-
-    // The "add building", "add project" and delete controls are admin-only.
-    expect(screen.queryByText('בניין')).not.toBeInTheDocument()
-    expect(screen.queryByText('פרויקט')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /מחיקת הבניין/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /מחיקת פרויקט/ })).not.toBeInTheDocument()
-  })
+      // Projects and buildings are managed in the projects area only.
+      expect(screen.queryByText('בניין')).not.toBeInTheDocument()
+      expect(screen.queryByText('פרויקט')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /מחיקת הבניין/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /מחיקת פרויקט/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /עריכת פרויקט/ })).not.toBeInTheDocument()
+      expect(screen.queryByText(/בניינים ישנים ללא פרויקט/)).not.toBeInTheDocument()
+    },
+  )
 
   it('shows client-driven occupancy and the לקוחות tab in the apartment panel', async () => {
     renderPage()
@@ -232,21 +214,5 @@ describe('BuildingReceptionDesk', () => {
     fireEvent.click(screen.getAllByText('הגעת לקוחות')[0])
     expect(await screen.findByText('לקוח בדיקה')).toBeInTheDocument()
     expect(screen.getByText('יציאה מיידית')).toBeInTheDocument()
-  })
-
-  it('creates a building through the wizard', async () => {
-    renderPage()
-    await waitFor(() => expect(mockedApi.getBuilding).toHaveBeenCalled())
-
-    fireEvent.click(screen.getByText('בניין'))
-    const nameInput = await screen.findByPlaceholderText('לדוגמה: בניין D')
-    fireEvent.change(nameInput, { target: { value: 'בניין חדש' } })
-    fireEvent.click(screen.getByText('הקם בניין'))
-
-    await waitFor(() => {
-      expect(mockedApi.createBuilding).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'בניין חדש' }),
-      )
-    })
   })
 })

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response, Form, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response, Form, Body, Request
 from datetime import date, timedelta, datetime
 from typing import Optional
 import os
@@ -36,6 +36,7 @@ from backend.models.fund import Fund
 from backend.models.budget import Budget
 from backend.models.contract_period import ContractPeriod
 from backend.models.quote_project import QuoteProject
+from backend.messages.building_reception.errors import BuildingReceptionErrorMessages
 from sqlalchemy import delete, update
 
 router = APIRouter()
@@ -1008,8 +1009,27 @@ async def create_project_no_slash(db: DBSessionDep, data: ProjectCreate, user = 
     """Alias without trailing slash to avoid 404 when redirect_slashes=False"""
     return await create_project(db, data, user)
 
+PROJECT_HIERARCHY_IMMUTABLE = "לא ניתן לשנות את סוג הפרויקט או את שיוכו ההיררכי לאחר יצירתו"
+
+
+def _refuse_hierarchy_change(project: Project, body: dict) -> None:
+    """Raise 400 when the request tries to really change the type or the parent."""
+    requested_parent_flag = body.get('is_parent_project')
+    if requested_parent_flag is not None and bool(requested_parent_flag) != bool(project.is_parent_project):
+        raise HTTPException(status_code=400, detail=PROJECT_HIERARCHY_IMMUTABLE)
+
+    requested_relation = body.get('relation_project')
+    if requested_relation is not None:
+        try:
+            requested_relation = int(requested_relation)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=PROJECT_HIERARCHY_IMMUTABLE)
+        if requested_relation != project.relation_project:
+            raise HTTPException(status_code=400, detail=PROJECT_HIERARCHY_IMMUTABLE)
+
+
 @router.put("/{project_id}", response_model=ProjectOut)
-async def update_project(project_id: int, db: DBSessionDep, data: ProjectUpdate, user = Depends(require_permission("update", "project", resource_id_param="project_id", project_id_param=None))):
+async def update_project(project_id: int, request: Request, db: DBSessionDep, data: ProjectUpdate, user = Depends(require_permission("update", "project", resource_id_param="project_id", project_id_param=None))):
     """Update project"""
     repo = ProjectRepository(db)
     project = await repo.get_by_id(project_id)
@@ -1033,30 +1053,19 @@ async def update_project(project_id: int, db: DBSessionDep, data: ProjectUpdate,
 
     update_payload = data.model_dump(exclude_unset=True, exclude={'budgets', 'has_fund', 'monthly_fund_amount', 'apply_from_period_id'})
     
-    # Validate relation_project if it's being set
-    if 'relation_project' in update_payload and update_payload['relation_project'] is not None:
-        parent_id = update_payload['relation_project']
-        parent_project = await repo.get_by_id(parent_id)
-        if not parent_project:
-            raise HTTPException(status_code=404, detail=f"פרויקט אב עם מזהה {parent_id} לא נמצא")
-        if not parent_project.is_parent_project:
-            raise HTTPException(status_code=400, detail="לא ניתן להגדיר פרויקט רגיל כפרויקט אב. רק פרויקט על יכול לקבל תת-פרויקטים")
-        # If setting relation_project, this becomes a subproject (not a parent project)
-        update_payload['is_parent_project'] = False
-    elif 'relation_project' in update_payload and update_payload['relation_project'] is None:
-        # If removing relation_project, we need to determine if it should be a parent project
-        # Don't change is_parent_project if it's not explicitly set
-        if 'is_parent_project' not in update_payload:
-            # Keep current value
-            pass
-    
-    # Prevent changing is_parent_project if project already has subprojects
-    if 'is_parent_project' in update_payload:
-        # Check if this project has subprojects
-        subprojects = await repo.get_subprojects(project_id)
-        if len(subprojects) > 0 and not update_payload['is_parent_project']:
-            raise HTTPException(status_code=400, detail="לא ניתן לשנות פרויקט על לפרויקט רגיל כאשר יש לו תת-פרויקטים")
-    
+    # A project's type (is_parent_project) and hierarchy (relation_project) are
+    # fixed at creation, for EVERY project. relation_project is not part of
+    # ProjectUpdate, so it is read from the raw body to refuse it explicitly.
+    # A value equal to the current one, or null, changes nothing and is accepted.
+    try:
+        raw_body = await request.json()
+    except Exception:
+        raw_body = {}
+    if not isinstance(raw_body, dict):
+        raw_body = {}
+    _refuse_hierarchy_change(project, raw_body)
+    update_payload.pop('is_parent_project', None)
+
     # When updating name: ensure no duplicate project names (any project type)
     if 'name' in update_payload:
         name_trimmed = (update_payload['name'] or '').strip()
@@ -1348,6 +1357,8 @@ async def update_project(project_id: int, db: DBSessionDep, data: ProjectUpdate,
         "budget_annual": updated_project.budget_annual,
         "manager_id": updated_project.manager_id,
         "relation_project": updated_project.relation_project,
+        "is_parent_project": updated_project.is_parent_project,
+        "show_in_quotes_tab": updated_project.show_in_quotes_tab,
         "num_residents": updated_project.num_residents,
         "monthly_price_per_apartment": updated_project.monthly_price_per_apartment,
         "address": updated_project.address,
@@ -1581,7 +1592,14 @@ async def hard_delete_project(
     project = await proj_repo.get_by_id(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    
+
+    # Refuse BEFORE anything is deleted (S3 files, transactions, budgets, fund…):
+    # a project that owns buildings must never lose its data half-way. The
+    # buildings.project_id foreign key (ON DELETE RESTRICT) would reject the
+    # final delete anyway, but only after the financial data was already gone.
+    if await proj_repo.has_buildings(project_id):
+        raise HTTPException(status_code=400, detail=BuildingReceptionErrorMessages.PROJECT_HAS_BUILDINGS_DELETE)
+
     # Store project details for audit log
     project_details = {'name': project.name}
     

@@ -21,10 +21,8 @@ from backend.models.delivery import Delivery, DeliveryStatus
 from backend.models.technician_visit import TechnicianVisit, TechnicianVisitStatus
 from backend.models.tenant import Tenant
 from backend.messages.building_reception.errors import BuildingReceptionErrorMessages
-from backend.schemas.building import BuildingCreate, BuildingUpdate, BuildingOut, BuildingListItem
+from backend.schemas.building import BuildingUpdate, BuildingOut, BuildingListItem
 from backend.schemas.building_project import (
-    BuildingProjectCreate,
-    BuildingProjectUpdate,
     BuildingProjectOut,
     BuildingProjectListItem,
 )
@@ -84,10 +82,10 @@ from backend.models.client_visit import ClientVisitStatus
 router = APIRouter()
 
 _RESOURCE = ResourceType.BUILDING_RECEPTION.value
-# Structural building/project management (create / edit / delete a whole
-# building or project) is gated on a separate, admin-only resource so that
+# Editing a whole building is gated on a separate, admin-only resource so that
 # desk operators keep managing the contents (apartments, tenants, keys,
-# deliveries) without being able to add or remove buildings.
+# deliveries). Creating/deleting buildings and projects is not available at
+# the desk at all: projects and buildings are managed in the projects area.
 _BUILDING_RESOURCE = ResourceType.BUILDING.value
 # Reception desk is a global (non project-scoped) resource.
 _NO_PROJECT = None
@@ -212,15 +210,7 @@ async def require_any_reception_read(db: DBSessionDep, user=Depends(get_current_
     return user
 
 
-def require_building_write(user=Depends(require_permission(Action.WRITE.value, _BUILDING_RESOURCE, project_id_param=_NO_PROJECT))):
-    return user
-
-
 def require_building_update(user=Depends(require_permission(Action.UPDATE.value, _BUILDING_RESOURCE, project_id_param=_NO_PROJECT))):
-    return user
-
-
-def require_building_delete(user=Depends(require_permission(Action.DELETE.value, _BUILDING_RESOURCE, project_id_param=_NO_PROJECT))):
     return user
 
 
@@ -397,17 +387,7 @@ async def _accessible_building_ids(db, user_id: int) -> set[int] | None:
     )
 
 
-# --- Projects -------------------------------------------------------------
-
-
-@router.post("/projects", response_model=BuildingProjectOut)
-async def create_project(db: DBSessionDep, data: BuildingProjectCreate, user=Depends(require_building_write)):
-    service = BuildingProjectService(db)
-    try:
-        project = await service.create_project(data)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    return _project_to_out(project)
+# --- Projects (read-only: parent projects that own buildings) -------------
 
 
 @router.get("/projects", response_model=list[BuildingProjectListItem])
@@ -458,37 +438,7 @@ async def get_project(project_id: int, db: DBSessionDep, user=Depends(require_an
     return _project_to_out(project, accessible)
 
 
-@router.put("/projects/{project_id}", response_model=BuildingProjectOut)
-async def update_project(project_id: int, db: DBSessionDep, data: BuildingProjectUpdate, user=Depends(require_building_update)):
-    service = BuildingProjectService(db)
-    try:
-        project = await service.update_project(project_id, data)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    return _project_to_out(project)
-
-
-@router.delete("/projects/{project_id}", status_code=204)
-async def delete_project(project_id: int, db: DBSessionDep, user=Depends(require_building_delete)):
-    service = BuildingProjectService(db)
-    try:
-        await service.delete_project(project_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    return None
-
-
-# --- Buildings ------------------------------------------------------------
-
-
-@router.post("/buildings", response_model=BuildingOut)
-async def create_building(db: DBSessionDep, data: BuildingCreate, user=Depends(require_building_write)):
-    service = BuildingService(db)
-    try:
-        building = await service.create_building(data)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    return await _building_out_with_open_tasks(building, db)
+# --- Buildings (view + edit; no create/delete at the desk) ----------------
 
 
 @router.get("/buildings", response_model=list[BuildingListItem])
@@ -522,22 +472,16 @@ async def get_building(building_id: int, db: DBSessionDep, user=Depends(require_
 
 @router.put("/buildings/{building_id}", response_model=BuildingOut)
 async def update_building(building_id: int, db: DBSessionDep, data: BuildingUpdate, user=Depends(require_building_update)):
+    """Edit a building's details. Its project can never be changed: BuildingUpdate
+    has no project_id and rejects unknown fields (422), and the service refuses it too."""
     service = BuildingService(db)
     try:
         building = await service.update_building(building_id, data)
     except ValueError as exc:
+        if str(exc) == BuildingReceptionErrorMessages.BUILDING_PROJECT_IMMUTABLE:
+            raise HTTPException(status_code=400, detail=str(exc))
         raise HTTPException(status_code=404, detail=str(exc))
     return await _building_out_with_open_tasks(building, db)
-
-
-@router.delete("/buildings/{building_id}", status_code=204)
-async def delete_building(building_id: int, db: DBSessionDep, user=Depends(require_building_delete)):
-    service = BuildingService(db)
-    try:
-        await service.delete_building(building_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    return None
 
 
 # --- Apartments -----------------------------------------------------------

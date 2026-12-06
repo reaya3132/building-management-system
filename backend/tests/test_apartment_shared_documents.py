@@ -9,6 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from backend.models.document import Document
+from backend.tests.building_helpers import create_building
 
 BASE = "/api/v1/building-reception"
 
@@ -43,21 +44,16 @@ def fake_s3(monkeypatch):
 
 
 async def _create_building(client: AsyncClient, token: str) -> dict:
-    response = await client.post(
-        f"{BASE}/buildings",
-        headers=_auth(token),
-        json={
-            "name": "בניין מסמכים",
-            "address": "רחוב הבדיקה 1",
-            "compound_name": "מתחם",
-            "floors_count": 1,
-            "units_per_floor": 2,
-            "has_common_areas": False,
-            "first_unit_number": 1,
-        },
+    return await create_building(
+        client,
+        token,
+        name="בניין מסמכים",
+        address="רחוב הבדיקה 1",
+        compound_name="מתחם",
+        floors_count=1,
+        units_per_floor=2,
+        has_common_areas=False,
     )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 def _first_apartment_id(building: dict) -> int:

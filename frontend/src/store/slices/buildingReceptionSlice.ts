@@ -11,11 +11,8 @@ import type {
   AuthorizedVehicleCreate,
   AuthorizedVehicleUpdate,
   Building,
-  BuildingCreate,
   BuildingListItem,
-  BuildingProjectCreate,
   BuildingProjectListItem,
-  BuildingProjectUpdate,
   DeliveryCreate,
   DeliveryUpdate,
   KeyTransferCreate,
@@ -73,49 +70,6 @@ export const fetchProjects = createAsyncThunk(
   },
 )
 
-export const createProject = createAsyncThunk(
-  'buildingReception/createProject',
-  async (payload: BuildingProjectCreate, { dispatch, rejectWithValue }) => {
-    try {
-      const project = await BuildingReceptionAPI.createProject(payload)
-      void dispatch(fetchProjects())
-      return project
-    } catch (error) {
-      return rejectWithValue(asMessage(error, 'הקמת הפרויקט נכשלה'))
-    }
-  },
-)
-
-export const updateProject = createAsyncThunk(
-  'buildingReception/updateProject',
-  async (
-    { projectId, changes }: { projectId: number; changes: BuildingProjectUpdate },
-    { dispatch, rejectWithValue },
-  ) => {
-    try {
-      const project = await BuildingReceptionAPI.updateProject(projectId, changes)
-      void dispatch(fetchProjects())
-      return project
-    } catch (error) {
-      return rejectWithValue(asMessage(error, 'עדכון הפרויקט נכשל'))
-    }
-  },
-)
-
-export const deleteProject = createAsyncThunk(
-  'buildingReception/deleteProject',
-  async (projectId: number, { dispatch, rejectWithValue }) => {
-    try {
-      await BuildingReceptionAPI.deleteProject(projectId)
-      void dispatch(fetchProjects())
-      void dispatch(fetchBuildings())
-      return projectId
-    } catch (error) {
-      return rejectWithValue(asMessage(error, 'מחיקת הפרויקט נכשלה'))
-    }
-  },
-)
-
 export const fetchBuildings = createAsyncThunk(
   'buildingReception/fetchBuildings',
   async (_: void, { rejectWithValue }) => {
@@ -134,35 +88,6 @@ export const fetchBuilding = createAsyncThunk(
       return await BuildingReceptionAPI.getBuilding(buildingId)
     } catch (error) {
       return rejectWithValue(asMessage(error, 'טעינת נתוני הבניין נכשלה'))
-    }
-  },
-)
-
-export const createBuilding = createAsyncThunk(
-  'buildingReception/createBuilding',
-  async (payload: BuildingCreate, { rejectWithValue }) => {
-    try {
-      return await BuildingReceptionAPI.createBuilding(payload)
-    } catch (error) {
-      return rejectWithValue(asMessage(error, 'הקמת הבניין נכשלה'))
-    }
-  },
-)
-
-/**
- * Permanently delete a building and everything under it. Refreshes both the
- * buildings list and the project tabs so the counts stay in sync.
- */
-export const deleteBuilding = createAsyncThunk(
-  'buildingReception/deleteBuilding',
-  async (buildingId: number, { dispatch, rejectWithValue }) => {
-    try {
-      await BuildingReceptionAPI.deleteBuilding(buildingId)
-      void dispatch(fetchBuildings())
-      void dispatch(fetchProjects())
-      return buildingId
-    } catch (error) {
-      return rejectWithValue(asMessage(error, 'מחיקת הבניין נכשלה'))
     }
   },
 )
@@ -623,37 +548,6 @@ const slice = createSlice({
       .addCase(fetchBuilding.rejected, (state, action) => {
         state.loadingBuilding = false
         state.error = action.payload as string
-      })
-
-      .addCase(createBuilding.fulfilled, (state, action) => {
-        state.activeBuilding = action.payload
-        state.buildings.unshift({
-          id: action.payload.id,
-          name: action.payload.name,
-          address: action.payload.address,
-          compound_name: action.payload.compound_name,
-          project_id: action.payload.project_id,
-          floors_count: action.payload.floors_count,
-          units_per_floor: action.payload.units_per_floor,
-          has_common_areas: action.payload.has_common_areas,
-          created_at: action.payload.created_at,
-          apartments_count: action.payload.apartments.length,
-        })
-        state.error = null
-      })
-      .addCase(createBuilding.rejected, (state, action) => {
-        state.error = action.payload as string
-      })
-
-      .addCase(deleteBuilding.fulfilled, (state, action) => {
-        state.buildings = state.buildings.filter((building) => building.id !== action.payload)
-        // Drop the open building/apartment if they belonged to the deleted one.
-        if (state.activeBuilding?.id === action.payload) {
-          state.activeBuilding = null
-          state.activeApartment = null
-          state.activeApartmentTasks = []
-        }
-        state.error = null
       })
 
       .addCase(fetchApartment.pending, (state) => {

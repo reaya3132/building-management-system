@@ -8,7 +8,8 @@ class BuildingBase(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     address: str | None = None
     compound_name: str | None = None
-    project_id: int | None = None
+    # The parent project (פרויקט על) the building belongs to; fixed at creation.
+    project_id: int
     floors_count: int = Field(default=0, ge=0)
     units_per_floor: int = Field(default=0, ge=0)
     has_common_areas: bool = False
@@ -22,10 +23,17 @@ class BuildingCreate(BuildingBase):
 
 
 class BuildingUpdate(BaseModel):
+    """Editable building fields.
+
+    ``project_id`` is deliberately absent and unknown fields are forbidden, so a
+    request that tries to move a building to another project is rejected (422).
+    A building's project is fixed at creation.
+    """
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=1, max_length=255)
     address: str | None = None
     compound_name: str | None = None
-    project_id: int | None = None
     floors_count: int | None = Field(default=None, ge=0)
     units_per_floor: int | None = Field(default=None, ge=0)
     has_common_areas: bool | None = None

@@ -29,6 +29,19 @@ class ProjectRepository(BaseRepository[Project]):
         )
         return list(result.scalars().all())
 
+    async def has_buildings(self, project_id: int) -> bool:
+        """True when at least one building belongs to the project.
+
+        Such a project may not be deleted, nor turned into a regular project or
+        a subproject (buildings belong to parent projects only).
+        """
+        from backend.models.building import Building
+
+        result = await self.db.execute(
+            select(exists().where(Building.project_id == project_id))
+        )
+        return bool(result.scalar())
+
     async def archive(self, project: Project) -> Project:
         project.is_active = False
         return await self.update(project)
