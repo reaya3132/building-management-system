@@ -75,6 +75,8 @@ interface StatementExportModalProps {
   task: CollectionTaskDetail
   isOpen: boolean
   onClose: () => void
+  /** Called after an export was stored among the task's files, so the list can refresh. */
+  onSaved?: () => void
 }
 
 /**
@@ -82,9 +84,11 @@ interface StatementExportModalProps {
  * only — they shape the exported document and are never saved to the ledger.
  * The preview is the real PDF rendered by the server from the current draft,
  * and "export" renders the same draft again, so the file matches the preview.
+ * Exporting also stores the document as a new file of the task (a regular
+ * attachment); the preview never stores anything.
  * Mount it only while open: the draft is taken from the task on mount.
  */
-export default function StatementExportModal({ task, isOpen, onClose }: StatementExportModalProps) {
+export default function StatementExportModal({ task, isOpen, onClose, onSaved }: StatementExportModalProps) {
   const [draft, setDraft] = useState<DraftLine[]>(() => initialDraft(task))
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
@@ -139,6 +143,13 @@ export default function StatementExportModal({ task, isOpen, onClose }: Statemen
     setExporting(true)
     setError(null)
     try {
+      // The file is stored first; if that fails the download still goes ahead.
+      try {
+        await CollectionAPI.saveStatement(task.id, statement.lines)
+        onSaved?.()
+      } catch (err) {
+        setError(collectionErrorMessage(err, 'השמירה בקבצי הגבייה נכשלה; הקובץ הורד למחשב בלבד'))
+      }
       const blob = await CollectionAPI.statementPdf(task.id, statement.lines)
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
@@ -163,7 +174,7 @@ export default function StatementExportModal({ task, isOpen, onClose }: Statemen
       onClose={onClose}
       icon={FileText}
       title="ייצוא כרטסת ל־PDF"
-      subtitle="השינויים כאן חלים על המסמך בלבד ואינם נשמרים בכרטסת"
+      subtitle="השינויים כאן חלים על המסמך בלבד ואינם נשמרים בכרטסת. בייצוא נשמר עותק בקבצי הגבייה"
       maxWidth="max-w-6xl"
       footer={
         <>
