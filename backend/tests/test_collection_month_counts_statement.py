@@ -114,6 +114,49 @@ class TestStatement:
             [(i["subject"], i["amount"]) for i in before["ledger_items"]]
         assert await _audit_actions(test_db, task["id"]) == history_before
 
+    async def test_preview_never_stores_a_file(self, test_client, admin_user, project):
+        task = await _create(test_client, admin_user, _ledger(project.id, [admin_user.id]))
+        response = await test_client.post(f"{API}/{task['id']}/statement.pdf", headers=_auth(admin_user),
+                                          json={"items": [{"subject": "x", "amount": "1.00"}]})
+        assert response.status_code == 200
+        after = (await test_client.get(f"{API}/{task['id']}", headers=_auth(admin_user))).json()
+        assert after["attachments"] == []
+
+    async def test_saved_export_is_a_regular_dated_attachment(self, test_client, admin_user, project, monkeypatch):
+        saved = {}
+
+        async def fake_save(file, subdir):
+            saved["content"] = await file.read()
+            saved["name"] = file.filename
+            return f"{subdir}/stored.pdf", file.filename
+
+        monkeypatch.setattr(endpoints, "_save_upload_file", fake_save)
+        task = await _create(test_client, admin_user, _ledger(project.id, [admin_user.id]))
+        body = {"items": [{"subject": "x", "amount": "1.00"}]}
+        url = f"{API}/{task['id']}/statement-attachment"
+
+        first = await test_client.post(url, headers=_auth(admin_user), json=body)
+        second = await test_client.post(url, headers=_auth(admin_user), json=body)
+        assert first.status_code == second.status_code == 201, first.text
+        assert saved["content"].startswith(b"%PDF")
+        assert saved["name"].startswith("פירוט-חיובים-2026-10-") and saved["name"].endswith(".pdf")
+        assert first.json()["id"] != second.json()["id"]          # every export adds a file
+
+        files = (await test_client.get(f"{API}/{task['id']}", headers=_auth(admin_user))).json()["attachments"]
+        assert len(files) == 2
+        # managed like any file: deleted through the regular endpoint
+        deleted = await test_client.delete(f"{API}/{task['id']}/attachments/{files[0]['id']}", headers=_auth(admin_user))
+        assert deleted.status_code == 204
+        files = (await test_client.get(f"{API}/{task['id']}", headers=_auth(admin_user))).json()["attachments"]
+        assert len(files) == 1
+
+    async def test_saving_needs_write_access(self, test_client, test_db, admin_user, member_user, project):
+        task = await _create(test_client, admin_user, _ledger(project.id, [member_user.id]))
+        await _grant(test_db, member_user, "read")
+        response = await test_client.post(f"{API}/{task['id']}/statement-attachment", headers=_auth(member_user),
+                                          json={"items": []})
+        assert response.status_code == 403
+
     async def test_single_rejected_with_existing_code(self, test_client, admin_user, project):
         task = await _create(test_client, admin_user, _single(project.id, [admin_user.id]))
         response = await test_client.post(f"{API}/{task['id']}/statement.pdf", headers=_auth(admin_user), json={"items": []})

@@ -11,12 +11,15 @@ Static paths are declared before ``/{task_id}`` so they are never parsed as ids.
 """
 from __future__ import annotations
 
+import io
 import json
-from datetime import date
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from starlette.datastructures import Headers
 from pydantic import TypeAdapter, ValidationError
 
 from backend.api.v1.endpoints.tasks import (
@@ -37,6 +40,7 @@ from backend.models.collection_task import (
     CollectionType,
 )
 from backend.models.project import Project
+from backend.core.config import settings
 from backend.models.task import Task, TaskAttachment, TaskKind
 from backend.repositories.collection_task_repository import CollectionFilters, CollectionTaskRepository
 from backend.repositories.project_repository import ProjectRepository
@@ -87,6 +91,7 @@ from backend.services.collection_task_service import (
     display_status,
 )
 from backend.services.collection_statement_pdf import StatementLine, render_statement_pdf
+from backend.services.company_assets import load_company_logo, load_company_stamp
 from backend.services.file_url_resolver import resolve_stored_file_url
 from backend.services.vat import VatBreakdown, current_vat_rate, sum_breakdowns, vat_breakdown
 from backend.api.v1.endpoints.notifications import _to_out as _notification_to_out
@@ -389,13 +394,11 @@ async def list_collection_ledger_items(
     return [_item_out(i) for i in items]
 
 
-@router.post("/{task_id}/statement.pdf")
-async def export_collection_statement(task_id: int, data: StatementRequest, db: DBSessionDep,
-                                      user=Depends(get_current_user)):
-    """PDF statement of a ledger task (ledger only). The lines come from the
-    export window — the active items, possibly edited for this document — and
-    are rendered as sent; nothing is written to the ledger. The total is
-    recomputed here from those lines."""
+async def _render_statement(task_id: int, data: StatementRequest, db, user) -> tuple[bytes, date]:
+    """The statement PDF and its billing month. The lines come from the export
+    window — the active items, possibly edited for this document — and are
+    rendered as sent; nothing is written to the ledger. The total is recomputed
+    here from those lines."""
     await CollectionTaskService(db, user).load_for_view(task_id)
     repo = CollectionTaskRepository(db)
     details = await repo.get_details(task_id)
@@ -423,6 +426,11 @@ async def export_collection_statement(task_id: int, data: StatementRequest, db: 
         breakdowns.append(vat_breakdown(line.amount, included, rate))
     lines = [StatementLine(subject=line.subject, amount=b.gross) for line, b in zip(data.items, breakdowns)]
     totals = sum_breakdowns(breakdowns)
+    # The building's address; a sub-project without one uses its parent's.
+    building = project
+    if not (building.address or building.city) and project.relation_project:
+        building = await db.get(Project, project.relation_project) or project
+    address = ", ".join(part.strip() for part in (building.address, building.city) if part and part.strip())
     content = render_statement_pdf(
         billing_month=details.billing_month,
         project=f"{parent_name} › {project.name}" if parent_name else project.name,
@@ -430,10 +438,56 @@ async def export_collection_statement(task_id: int, data: StatementRequest, db: 
         total=totals.gross,
         net_total=totals.net,
         vat_total=totals.vat,
+        address=address or None,
+        company_phone=settings.COMPANY_PHONE,
+        stamp_source=await load_company_stamp(),
+        logo_source=await load_company_logo(),
     )
-    filename = quote(f"statement_{task_id}_{details.billing_month:%Y-%m}.pdf")
+    return content, details.billing_month
+
+
+@router.post("/{task_id}/statement.pdf")
+async def export_collection_statement(task_id: int, data: StatementRequest, db: DBSessionDep,
+                                      user=Depends(get_current_user)):
+    """PDF statement of a ledger task (ledger only), for the preview and the
+    download. Nothing is stored."""
+    content, billing_month = await _render_statement(task_id, data, db, user)
+    filename = quote(f"statement_{task_id}_{billing_month:%Y-%m}.pdf")
     return Response(content=content, media_type="application/pdf",
                     headers={"Content-Disposition": f"inline; filename*=UTF-8''{filename}"})
+
+
+def _export_time() -> datetime:
+    try:
+        return datetime.now(ZoneInfo("Asia/Jerusalem"))
+    except Exception:  # no time-zone database on this host
+        return datetime.now(timezone.utc)
+
+
+@router.post("/{task_id}/statement-attachment", response_model=TaskAttachmentOut, status_code=201)
+async def save_collection_statement(
+    task_id: int,
+    data: StatementRequest,
+    db: DBSessionDep,
+    user=Depends(require_permission("write", COLLECTION, resource_id_param="task_id", project_id_param=None)),
+):
+    """Stores the exported statement as a new file of the task, named with the
+    export date and time. Every export adds a file; it is a regular attachment,
+    so it is listed, opened and deleted like any other."""
+    task = await CollectionTaskService(db, user).load_for_manage(task_id)
+    content, billing_month = await _render_statement(task_id, data, db, user)
+    name = f"פירוט-חיובים-{billing_month:%Y-%m}-{_export_time():%Y-%m-%d_%H-%M}.pdf"
+    upload = UploadFile(file=io.BytesIO(content), filename=name,
+                        headers=Headers({"content-type": "application/pdf"}))
+    stored_path, original_name = await _save_upload_file(upload, "task_attachments")
+    attachment = TaskAttachment(file_path=stored_path, file_name=original_name)
+    task.attachments.append(attachment)
+    await db.flush()
+    await AuditService(db).log_action(user.id, CollectionEvent.ATTACHMENT_ADDED, COLLECTION_AUDIT_ENTITY,
+                                      str(task.id), {"attachment_id": attachment.id, "file_name": original_name,
+                                                     "source": "statement_export"})
+    return TaskAttachmentOut(id=attachment.id, file_name=original_name,
+                             file_url=resolve_stored_file_url(stored_path))
 
 
 @router.patch("/{task_id}", response_model=CollectionTaskDetail)

@@ -379,6 +379,15 @@ export const CollectionAPI = {
     return data
   },
 
+  /**
+   * Stores the statement as a new file of the task (named with the export date
+   * and time). Called when the user exports, never for the preview.
+   */
+  async saveStatement(taskId: number, items: StatementLine[]): Promise<TaskAttachmentType> {
+    const { data } = await api.post<TaskAttachmentType>(`${BASE}/${taskId}/statement-attachment`, { items })
+    return data
+  },
+
   async deleteAttachment(taskId: number, attachmentId: number): Promise<void> {
     await api.delete(`${BASE}/${taskId}/attachments/${attachmentId}`)
   },
