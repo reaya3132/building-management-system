@@ -15,7 +15,6 @@ import type {
   BuildingListItem,
   BuildingProjectListItem,
   BuildingReceptionTaskCreate,
-  BuildingUpdate,
   Delivery,
   DeliveryCreate,
   DeliveryUpdate,
@@ -62,12 +61,6 @@ export class BuildingReceptionAPI {
 
   static async getBuilding(buildingId: number): Promise<Building> {
     const { data } = await api.get<Building>(`${BASE}/buildings/${buildingId}`)
-    return data
-  }
-
-  /** Edit a building's details. Its project is fixed and cannot be sent. */
-  static async updateBuilding(buildingId: number, changes: BuildingUpdate): Promise<Building> {
-    const { data } = await api.put<Building>(`${BASE}/buildings/${buildingId}`, changes)
     return data
   }
 

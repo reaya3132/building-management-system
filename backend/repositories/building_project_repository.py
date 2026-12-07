@@ -40,6 +40,8 @@ class BuildingProjectRepository:
         stmt = (
             select(Building)
             .options(selectinload(Building.apartments))
+            # The desk only ever sees buildings shown there.
+            .where(Building.show_in_reception_desk.is_(True))
             .order_by(Building.name, Building.id)
         )
         if project_id is not None:

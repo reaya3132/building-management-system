@@ -57,6 +57,7 @@ async def _create_apartment_for_member(
     building = await create_building(
         client,
         admin_token,
+        show_in_reception_desk=True,  # desk tests: shown at the desk explicitly
         name="בניין א",
         address=None,
         compound_name=None,

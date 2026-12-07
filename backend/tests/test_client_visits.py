@@ -22,6 +22,7 @@ async def _create_building(client: AsyncClient, token: str) -> dict:
     return await create_building(
         client,
         token,
+        show_in_reception_desk=True,  # desk tests: shown at the desk explicitly
         name="בניין לקוחות",
         address="רחוב הבדיקה 1",
         compound_name="מתחם בדיקה",

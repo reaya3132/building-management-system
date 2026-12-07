@@ -40,6 +40,8 @@ BEGIN
 END $$;
 ALTER TABLE buildings ALTER COLUMN project_id DROP NOT NULL;
 ALTER TABLE buildings DROP COLUMN legacy_building_project_id;
+DROP INDEX IF EXISTS ux_buildings_project_name_norm;
+ALTER TABLE buildings DROP COLUMN IF EXISTS show_in_reception_desk;
 ALTER TABLE buildings ADD CONSTRAINT buildings_project_id_fkey
     FOREIGN KEY (project_id) REFERENCES building_projects(id);
 """
@@ -68,12 +70,19 @@ async def _has_backup_column(db: str) -> bool:
 
 
 async def _mismatches(db: str) -> list[str]:
+    """Startup-check problems that stage 1 is responsible for.
+
+    The check also requires buildings.show_in_reception_desk and the unique-name index
+    (stage 2), which stage 1 alone never creates; those are covered by the stage-2 test.
+    """
     engine = create_async_engine(pg.sqlalchemy_url(db), poolclass=NullPool)
     try:
         async with engine.connect() as conn:
-            return await find_schema_mismatches(conn)
+            problems = await find_schema_mismatches(conn)
     finally:
         await engine.dispose()
+    return [p for p in problems
+            if "show_in_reception_desk" not in p and "ux_buildings_project_name_norm" not in p]
 
 
 async def _seed(db: str, test_db) -> dict:

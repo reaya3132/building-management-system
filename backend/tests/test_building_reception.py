@@ -26,7 +26,7 @@ async def _create_building(
     client: AsyncClient,
     token: str,
     *,
-    name: str = "בניין א",
+    name: str | None = None,
     floors_count: int = 2,
     units_per_floor: int = 3,
     has_common_areas: bool = True,
@@ -40,6 +40,7 @@ async def _create_building(
     return await create_building(
         client,
         token,
+        show_in_reception_desk=True,  # desk tests: shown at the desk explicitly
         project_id=project_id,
         name=name,
         floors_count=floors_count,
@@ -144,7 +145,7 @@ class TestBuildingCrud:
     async def test_update_building(self, test_client: AsyncClient, admin_token: str):
         created = await _create_building(test_client, admin_token)
         response = await test_client.put(
-            f"{BASE}/buildings/{created['id']}",
+            f"/api/v1/projects/{created['project_id']}/buildings/{created['id']}",
             headers=_auth(admin_token),
             json={"name": "בניין מעודכן"},
         )
@@ -263,7 +264,7 @@ class TestBuildingProjectIsImmutable:
 
         for value in (other.id, building["project_id"], None):
             response = await test_client.put(
-                f"{BASE}/buildings/{building['id']}",
+                f"/api/v1/projects/{building['project_id']}/buildings/{building['id']}",
                 headers=_auth(admin_token),
                 json={"name": "שם חדש", "project_id": value},
             )
@@ -304,7 +305,7 @@ class TestBuildingProjectIsImmutable:
         await db.commit()
 
         response = await test_client.put(
-            f"{BASE}/buildings/{building['id']}",
+            f"/api/v1/projects/{building['project_id']}/buildings/{building['id']}",
             headers=_auth(admin_token),
             json={"name": "שם אחרי ארכיון", "address": "כתובת חדשה"},
         )
@@ -747,7 +748,7 @@ class TestKeys:
             headers=_auth(admin_token),
             json={"direction": "out", "counterparty_name": "מישהו"},
         )
-        assert response.status_code == 400, response.text
+        assert response.status_code == 404, response.text  # unknown entity: the desk guard answers 404
 
 
 @pytest.mark.asyncio
@@ -837,7 +838,7 @@ class TestPermissions:
     ):
         created = await _create_building(test_client, admin_token)
         response = await test_client.put(
-            f"{BASE}/buildings/{created['id']}",
+            f"/api/v1/projects/{created['project_id']}/buildings/{created['id']}",
             headers=_auth(member_token),
             json={"name": "שם אסור"},
         )
@@ -881,7 +882,7 @@ class TestPermissions:
 
         # Structure: the desk operator may NOT edit the building itself.
         edit_building = await test_client.put(
-            f"{BASE}/buildings/{building['id']}",
+            f"/api/v1/projects/{building['project_id']}/buildings/{building['id']}",
             headers=_auth(member_token),
             json={"name": "שם אסור"},
         )
@@ -1195,7 +1196,7 @@ class TestApartmentCrud:
             headers=_auth(admin_token),
             json={"building_id": 999999, "floor": 1, "unit_number": "1"},
         )
-        assert response.status_code == 400, response.text
+        assert response.status_code == 404, response.text  # unknown entity: the desk guard answers 404
 
     async def test_delete_apartment(self, test_client: AsyncClient, admin_token: str):
         building = await _create_building(test_client, admin_token)

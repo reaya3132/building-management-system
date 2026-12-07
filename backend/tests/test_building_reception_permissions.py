@@ -53,6 +53,7 @@ async def _create_building(
     return await create_building(
         client,
         token,
+        show_in_reception_desk=True,  # desk tests: shown at the desk explicitly
         project_id=project_id,
         name=name,
         address=None,

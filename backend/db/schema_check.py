@@ -14,6 +14,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 BUILDINGS_MIGRATION = "backend/migrations/buildings_link_to_projects.sql"
+SHOW_IN_DESK_MIGRATION = "backend/migrations/buildings_add_show_in_reception_desk.sql"
+_PENDING_MIGRATIONS = f"{BUILDINGS_MIGRATION}, then {SHOW_IN_DESK_MIGRATION}"
 
 
 class SchemaMismatchError(RuntimeError):
@@ -26,6 +28,26 @@ _PROJECT_ID_COLUMN = text(
     FROM information_schema.columns
     WHERE table_schema = current_schema()
       AND table_name = 'buildings' AND column_name = 'project_id'
+    """
+)
+
+_SHOW_IN_DESK_COLUMN = text(
+    """
+    SELECT data_type, is_nullable, column_default
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'buildings' AND column_name = 'show_in_reception_desk'
+    """
+)
+
+# Building names are unique per project after normalization (stage 2 migration).
+UNIQUE_NAME_INDEX = "ux_buildings_project_name_norm"
+_UNIQUE_NAME_INDEX = text(
+    """
+    SELECT i.indisunique, i.indisvalid
+    FROM pg_index i
+    WHERE i.indexrelid = to_regclass(:name)
+      AND i.indrelid = to_regclass('buildings')
     """
 )
 
@@ -103,6 +125,28 @@ async def find_schema_mismatches(conn: AsyncConnection) -> list[str]:
     if (await conn.execute(_PROJECT_ID_INDEX)).first() is None:
         problems.append("buildings.project_id: index is missing")
 
+    show_column = (await conn.execute(_SHOW_IN_DESK_COLUMN)).first()
+    if show_column is None:
+        problems.append("buildings.show_in_reception_desk: column is missing")
+    else:
+        if show_column.data_type != "boolean":
+            problems.append(
+                f"buildings.show_in_reception_desk: expected type boolean, found {show_column.data_type}"
+            )
+        if show_column.is_nullable != "NO":
+            problems.append("buildings.show_in_reception_desk: must be NOT NULL")
+        if show_column.column_default != "false":
+            problems.append(
+                "buildings.show_in_reception_desk: default must be FALSE "
+                f"(found {show_column.column_default})"
+            )
+
+    name_index = (await conn.execute(_UNIQUE_NAME_INDEX, {"name": UNIQUE_NAME_INDEX})).first()
+    if name_index is None:
+        problems.append(f"buildings: unique index {UNIQUE_NAME_INDEX} (project_id + normalized name) is missing")
+    elif not (name_index.indisunique and name_index.indisvalid):
+        problems.append(f"buildings: index {UNIQUE_NAME_INDEX} must be UNIQUE and valid")
+
     links = {(row.from_table, row.from_column) for row in (await conn.execute(_BUILDING_LINKS)).all()}
     for table, col in sorted(_REQUIRED_BUILDING_LINKS - links):
         problems.append(f"{table}.{col}: missing foreign key to buildings.id")
@@ -126,5 +170,5 @@ async def verify_schema(conn: AsyncConnection) -> None:
         details = "\n  - ".join(problems)
         raise SchemaMismatchError(
             "Database schema does not match this server version. "
-            f"Run the migration {BUILDINGS_MIGRATION} before starting the server.\n  - {details}"
+            f"Run the pending migrations ({_PENDING_MIGRATIONS}) before starting the server.\n  - {details}"
         )

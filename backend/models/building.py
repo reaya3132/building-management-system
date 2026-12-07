@@ -1,6 +1,6 @@
 from __future__ import annotations
 from datetime import datetime, timezone
-from sqlalchemy import String, DateTime, Integer, Boolean, ForeignKey
+from sqlalchemy import String, DateTime, Integer, Boolean, ForeignKey, Index, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.db.base import Base
@@ -17,6 +17,18 @@ class BuildingProjectAssignmentImmutable(ValueError):
 class Building(Base):
     """Building (בניין) managed by the reception desk – holds apartments and common areas."""
     __tablename__ = "buildings"
+    __table_args__ = (
+        # A building name (an area inside the project) is unique per project after
+        # normalization. Same expression as migration buildings_add_show_in_reception_desk.sql
+        # and as building_service.normalize_building_name. PostgreSQL only: SQLite has no
+        # regexp_replace (there the service-level check still applies).
+        Index(
+            "ux_buildings_project_name_norm",
+            "project_id",
+            text(r"lower(btrim(regexp_replace(name, '\s+', ' ', 'g')))"),
+            unique=True,
+        ).ddl_if(dialect="postgresql"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(255), index=True)
@@ -34,6 +46,11 @@ class Building(Base):
     floors_count: Mapped[int] = mapped_column(Integer, default=0)
     units_per_floor: Mapped[int] = mapped_column(Integer, default=0)
     has_common_areas: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Shown at the reception desk. NOT a permission: desk access still needs a
+    # building_reception grant. New buildings are hidden unless set (DB default false).
+    show_in_reception_desk: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )

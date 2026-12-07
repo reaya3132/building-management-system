@@ -590,6 +590,8 @@ export interface Building {
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
+  /** Shown at the reception desk (not a permission). */
+  show_in_reception_desk: boolean
   created_at: string
   apartments: Apartment[]
 }
@@ -604,20 +606,23 @@ export interface BuildingListItem {
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
+  show_in_reception_desk: boolean
   created_at: string
   apartments_count: number
 }
 
+/** Body of POST /projects/{id}/buildings. No project_id: it comes from the URL. */
 export interface BuildingCreate {
+  /** The area (אזור) inside the project; unique per project. */
   name: string
   address?: string | null
   compound_name?: string | null
-  project_id: number
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
   /** Number of the first residential unit; the rest ascend sequentially. */
   first_unit_number?: number
+  show_in_reception_desk?: boolean
 }
 
 /** A parent project (פרויקט על) as shown at the reception desk (read-only). */
@@ -629,14 +634,13 @@ export interface BuildingProjectListItem {
   buildings_count: number
 }
 
-/** Editable building fields. There is no project_id: a building's project is fixed. */
+/** Editable building fields. No project_id (fixed at creation) and no floor layout. */
 export interface BuildingUpdate {
   name?: string
   address?: string | null
   compound_name?: string | null
-  floors_count?: number
-  units_per_floor?: number
   has_common_areas?: boolean
+  show_in_reception_desk?: boolean
 }
 
 export interface ApartmentUpdate {

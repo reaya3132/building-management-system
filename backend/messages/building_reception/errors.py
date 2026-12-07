@@ -46,6 +46,8 @@ class BuildingReceptionErrorMessages:
     PROJECT_NOT_PARENT = "ניתן לשייך בניין לפרויקט על בלבד"
     PROJECT_ARCHIVED = "לא ניתן ליצור בניין בפרויקט שנמצא בארכיון"
     PROJECT_HAS_BUILDINGS_DELETE = "לא ניתן למחוק פרויקט שמשויכים אליו בניינים"
+    BUILDING_NAME_TAKEN = "כבר קיים בפרויקט זה בניין או אזור בשם הזה"
+    BUILDING_NOT_SHOWN_AT_DESK = "הבניין אינו מוצג בדלפק"
 
     # --- formatted messages --------------------------------------------
 

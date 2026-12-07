@@ -21,7 +21,8 @@ from backend.models.delivery import Delivery, DeliveryStatus
 from backend.models.technician_visit import TechnicianVisit, TechnicianVisitStatus
 from backend.models.tenant import Tenant
 from backend.messages.building_reception.errors import BuildingReceptionErrorMessages
-from backend.schemas.building import BuildingUpdate, BuildingOut, BuildingListItem
+from backend.schemas.building import BuildingOut, BuildingListItem
+from backend.repositories.building_repository import BuildingRepository
 from backend.schemas.building_project import (
     BuildingProjectOut,
     BuildingProjectListItem,
@@ -173,10 +174,26 @@ async def _resolve_building_id(request: Request, db, source: str) -> int | None:
 
 
 def require_reception(action: str, *, source: str):
-    """Dependency factory enforcing a reception ``action`` on the request's building."""
+    """Dependency factory guarding every desk endpoint tied to one building.
+
+    Two independent conditions, both required:
+      1. the building is shown at the desk (``show_in_reception_desk``) — checked
+         first, for EVERY user including admins; an unknown or hidden building is
+         a 404, so the desk never reveals or serves it (and everything under it);
+      2. the user holds the reception ``action`` on that building (403 otherwise).
+    Being shown is not a permission. Hidden buildings are managed only in the
+    projects area (/projects/{project_id}/buildings).
+    """
 
     async def _dep(request: Request, db: DBSessionDep, user=Depends(get_current_user)):
         building_id = await _resolve_building_id(request, db, source)
+        shown = (
+            await BuildingRepository(db).is_shown_in_reception_desk(building_id)
+            if building_id is not None
+            else None
+        )
+        if not shown:
+            raise HTTPException(status_code=404, detail=BuildingReceptionErrorMessages.BUILDING_NOT_FOUND)
         engine = PermissionsEngine(db)
         allowed = await engine.has_permission(
             user_id=user.id,
@@ -207,10 +224,6 @@ async def require_any_reception_read(db: DBSessionDep, user=Depends(get_current_
             status_code=403,
             detail=f"Permission denied: {Action.READ.value} on {_RESOURCE}",
         )
-    return user
-
-
-def require_building_update(user=Depends(require_permission(Action.UPDATE.value, _BUILDING_RESOURCE, project_id_param=_NO_PROJECT))):
     return user
 
 
@@ -336,6 +349,7 @@ def _building_to_out(building, open_tasks_counts: dict[int, int] | None = None) 
         floors_count=building.floors_count,
         units_per_floor=building.units_per_floor,
         has_common_areas=building.has_common_areas,
+        show_in_reception_desk=building.show_in_reception_desk,
         created_at=building.created_at,
         apartments=[
             _apartment_to_out(a, counts.get(a.id, 0)) for a in (building.apartments or [])
@@ -360,6 +374,7 @@ def _building_to_list_item(building) -> BuildingListItem:
         floors_count=building.floors_count,
         units_per_floor=building.units_per_floor,
         has_common_areas=building.has_common_areas,
+        show_in_reception_desk=building.show_in_reception_desk,
         created_at=building.created_at,
         apartments_count=len(building.apartments or []),
     )
@@ -438,13 +453,14 @@ async def get_project(project_id: int, db: DBSessionDep, user=Depends(require_an
     return _project_to_out(project, accessible)
 
 
-# --- Buildings (view + edit; no create/delete at the desk) ----------------
+# --- Buildings (view only; managed in the projects area) ------------------
 
 
 @router.get("/buildings", response_model=list[BuildingListItem])
 async def list_buildings(db: DBSessionDep, project_id: int | None = None, user=Depends(require_any_reception_read)):
     service = BuildingService(db)
-    buildings = await service.list_buildings()
+    # The desk lists only buildings shown there (still subject to permissions below).
+    buildings = [b for b in await service.list_buildings() if b.show_in_reception_desk]
     if project_id is not None:
         buildings = [building for building in buildings if building.project_id == project_id]
     # Restrict the list to buildings the operator was granted (``None`` == all).
@@ -466,20 +482,6 @@ async def get_building(building_id: int, db: DBSessionDep, user=Depends(require_
         apartment_ids = [apartment.id for apartment in (building.apartments or [])]
         await ClientVisitService(db).expire_due_visits(apartment_ids)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    return await _building_out_with_open_tasks(building, db)
-
-
-@router.put("/buildings/{building_id}", response_model=BuildingOut)
-async def update_building(building_id: int, db: DBSessionDep, data: BuildingUpdate, user=Depends(require_building_update)):
-    """Edit a building's details. Its project can never be changed: BuildingUpdate
-    has no project_id and rejects unknown fields (422), and the service refuses it too."""
-    service = BuildingService(db)
-    try:
-        building = await service.update_building(building_id, data)
-    except ValueError as exc:
-        if str(exc) == BuildingReceptionErrorMessages.BUILDING_PROJECT_IMMUTABLE:
-            raise HTTPException(status_code=400, detail=str(exc))
         raise HTTPException(status_code=404, detail=str(exc))
     return await _building_out_with_open_tasks(building, db)
 
