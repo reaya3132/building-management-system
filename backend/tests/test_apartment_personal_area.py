@@ -17,6 +17,7 @@ from httpx import AsyncClient
 
 from backend.models.user import User, UserRole
 from backend.core.security import hash_password
+from backend.tests.building_helpers import create_building
 
 BASE = "/api/v1/building-reception"
 IAM = "/api/v1/iam"
@@ -53,19 +54,17 @@ async def _create_apartment_for_member(
     reception desk but are NOT an admin — so the personal area is reachable only
     once they supply the manager's admin password.
     """
-    response = await client.post(
-        f"{BASE}/buildings",
-        headers=_auth(admin_token),
-        json={
-            "name": "בניין א",
-            "floors_count": 1,
-            "units_per_floor": 1,
-            "has_common_areas": False,
-            "first_unit_number": 1,
-        },
+    building = await create_building(
+        client,
+        admin_token,
+        show_in_reception_desk=True,  # desk tests: shown at the desk explicitly
+        name="בניין א",
+        address=None,
+        compound_name=None,
+        floors_count=1,
+        units_per_floor=1,
+        has_common_areas=False,
     )
-    assert response.status_code == 200, response.text
-    building = response.json()
 
     grant = await client.post(
         f"{IAM}/users/{member_id}/building-reception",

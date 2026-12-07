@@ -1,4 +1,4 @@
-import { KeyRound, Package, ClipboardX, Wrench, Plus, Layers, FolderPlus, Pencil, Trash2, LayoutGrid, Building as BuildingIcon } from 'lucide-react'
+import { KeyRound, Package, ClipboardX, Wrench, Plus, Layers, LayoutGrid, Building as BuildingIcon } from 'lucide-react'
 import type { Apartment, Building, BuildingListItem, BuildingProjectListItem } from '../../types/api'
 import { ACCENT, PALETTE, groupByFloor } from './constants'
 import ApartmentCell from './ApartmentCell'
@@ -60,8 +60,6 @@ interface BuildingOverviewProps {
   buildings: BuildingListItem[]
   activeBuilding: Building | null
   loading: boolean
-  /** Admin-only: gate the create/delete controls for whole buildings & projects. */
-  canManageBuildings: boolean
   /** When true, every building in the project is shown stacked on one screen. */
   allBuildingsMode: boolean
   /** Fully-loaded buildings (with apartments) for the all-buildings view. */
@@ -69,12 +67,7 @@ interface BuildingOverviewProps {
   overviewLoading: boolean
   onToggleAllBuildings: () => void
   onSelectProject: (projectId: number | null) => void
-  onCreateProject: () => void
-  onEditProject: (project: BuildingProjectListItem) => void
-  onDeleteProject: (projectId: number) => void
   onSelectBuilding: (buildingId: number) => void
-  onCreateBuilding: () => void
-  onDeleteBuilding: (buildingId: number) => void
   onSelectApartment: (apartment: Apartment) => void
   onAddApartment: (floor: number) => void
 }
@@ -89,6 +82,9 @@ const LEGEND: Array<{ label: string; color: string }> = [
  * The main "מבט-על מתחם" view: building selector tabs, KPI legend and the
  * physical floors × apartments grid. Delegates every action upward; holds no
  * data-fetching logic of its own.
+ *
+ * Projects and buildings are view-only here: they are created and deleted in
+ * the projects area, never at the desk.
  */
 export default function BuildingOverview({
   projects,
@@ -96,18 +92,12 @@ export default function BuildingOverview({
   buildings,
   activeBuilding,
   loading,
-  canManageBuildings,
   allBuildingsMode,
   overviewBuildings,
   overviewLoading,
   onToggleAllBuildings,
   onSelectProject,
-  onCreateProject,
-  onEditProject,
-  onDeleteProject,
   onSelectBuilding,
-  onCreateBuilding,
-  onDeleteBuilding,
   onSelectApartment,
   onAddApartment,
 }: BuildingOverviewProps) {
@@ -115,7 +105,6 @@ export default function BuildingOverview({
   // buildings are shown in the tab strip.
   const visibleBuildings =
     selectedProjectId === null ? [] : buildings.filter((building) => building.project_id === selectedProjectId)
-  const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? null
   // Guard against a stale active building that belongs to another project.
   const activeInProject = activeBuilding !== null && visibleBuildings.some((building) => building.id === activeBuilding.id)
   // Apartments of the currently-open building; grouping into floors happens once
@@ -146,39 +135,6 @@ export default function BuildingOverview({
             </button>
           )
         })}
-        {canManageBuildings && (
-          <button
-            type="button"
-            onClick={onCreateProject}
-            className="text-xs font-bold px-3 py-1.5 rounded-full flex items-center gap-1 border border-dashed"
-            style={{ color: ACCENT, borderColor: `${ACCENT}73`, background: `${ACCENT}12` }}
-          >
-            <FolderPlus className="w-4 h-4" />
-            פרויקט
-          </button>
-        )}
-        {canManageBuildings && selectedProject && (
-          <button
-            type="button"
-            onClick={() => onEditProject(selectedProject)}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-gray-400 hover:text-indigo-500 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-            aria-label="עריכת פרויקט"
-            title={`עריכת הפרויקט "${selectedProject.name}"`}
-          >
-            <Pencil className="w-4 h-4" />
-          </button>
-        )}
-        {canManageBuildings && selectedProject && (
-          <button
-            type="button"
-            onClick={() => onDeleteProject(selectedProject.id)}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
-            aria-label="מחיקת פרויקט"
-            title={`מחיקת הפרויקט "${selectedProject.name}"`}
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        )}
       </div>
 
       <div className="flex items-end justify-between gap-4 flex-wrap mb-4">
@@ -231,28 +187,6 @@ export default function BuildingOverview({
               )
             })}
           </div>
-          {canManageBuildings && (
-            <button
-              type="button"
-              onClick={onCreateBuilding}
-              className="text-sm font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 border border-dashed"
-              style={{ color: ACCENT, borderColor: `${ACCENT}73`, background: `${ACCENT}12` }}
-            >
-              <Plus className="w-5 h-5" />
-              בניין
-            </button>
-          )}
-          {canManageBuildings && activeInProject && activeBuilding && (
-            <button
-              type="button"
-              onClick={() => onDeleteBuilding(activeBuilding.id)}
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-gray-400 border border-gray-200 dark:border-gray-700 hover:text-red-500 hover:border-red-300 hover:bg-red-50 dark:hover:bg-red-900/20"
-              aria-label={`מחיקת הבניין "${activeBuilding.name}"`}
-              title={`מחיקת הבניין "${activeBuilding.name}"`}
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
         </div>
       </div>
 
@@ -290,9 +224,9 @@ export default function BuildingOverview({
       {visibleBuildings.length === 0 ? (
         <div className="text-sm font-semibold text-gray-400 text-center py-16">
           {projects.length === 0
-            ? 'צור פרויקט כדי להתחיל, ואז הוסף אליו בניינים.'
-            : selectedProject
-              ? `אין בניינים בפרויקט "${selectedProject.name}". הוסף בניין כדי להתחיל.`
+            ? 'אין עדיין בניינים בדלפק. בניינים מוקמים מתוך מסך הפרויקטים.'
+            : selectedProjectId !== null
+              ? 'אין בניינים להצגה בפרויקט זה.'
               : 'בחר פרויקט כדי להציג את הבניינים שלו.'}
         </div>
       ) : allBuildingsMode ? (

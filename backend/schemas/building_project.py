@@ -5,16 +5,8 @@ from backend.schemas.building import BuildingListItem
 
 
 class BuildingProjectBase(BaseModel):
+    """A parent project (פרויקט על) as shown at the reception desk (read-only)."""
     name: str = Field(min_length=1, max_length=255)
-    description: str | None = None
-
-
-class BuildingProjectCreate(BuildingProjectBase):
-    pass
-
-
-class BuildingProjectUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
 
 

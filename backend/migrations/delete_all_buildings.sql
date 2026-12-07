@@ -1,3 +1,8 @@
+-- ============================================================================
+-- DEPRECATED - DO NOT RUN. Kept only as history.
+-- Buildings can no longer be deleted anywhere in the system (stage 2 decision).
+-- ============================================================================
+
 -- One-time maintenance script: delete every building from the reception desk.
 --
 -- Purpose

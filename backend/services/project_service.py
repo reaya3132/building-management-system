@@ -385,4 +385,9 @@ class ProjectService:
         return await self.projects.update(project)
 
     async def delete(self, project: Project) -> None:
+        # A project that owns buildings may never be deleted (buildings belong
+        # to it permanently). Refuse before touching anything.
+        if await self.projects.has_buildings(project.id):
+            from backend.messages.building_reception.errors import BuildingReceptionErrorMessages
+            raise ValueError(BuildingReceptionErrorMessages.PROJECT_HAS_BUILDINGS_DELETE)
         await self.projects.delete(project)

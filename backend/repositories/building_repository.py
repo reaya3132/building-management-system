@@ -57,6 +57,27 @@ class BuildingRepository:
         await self.db.refresh(building)
         return building
 
-    async def delete(self, building: Building) -> None:
-        await self.db.delete(building)
-        await self.db.commit()
+    # No delete: buildings cannot be deleted anywhere in the system.
+
+    async def list_by_project(self, project_id: int) -> List[Building]:
+        """Every building of a project (shown at the desk or not), for project-area management."""
+        result = await self.db.execute(
+            select(Building)
+            .options(selectinload(Building.apartments))
+            .where(Building.project_id == project_id)
+            .order_by(Building.name, Building.id)
+        )
+        return list(result.scalars().all())
+
+    async def names_in_project(self, project_id: int) -> list[tuple[int, str]]:
+        result = await self.db.execute(
+            select(Building.id, Building.name).where(Building.project_id == project_id)
+        )
+        return [(row.id, row.name) for row in result.all()]
+
+    async def is_shown_in_reception_desk(self, building_id: int) -> bool | None:
+        """True/False for an existing building, None when it does not exist."""
+        result = await self.db.execute(
+            select(Building.show_in_reception_desk).where(Building.id == building_id)
+        )
+        return result.scalar_one_or_none()
