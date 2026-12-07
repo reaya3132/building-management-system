@@ -13,6 +13,7 @@ from httpx import AsyncClient
 
 from backend.models.user import User
 from backend.repositories.task_repository import ISRAEL_TZ
+from backend.tests.building_helpers import create_building, create_project, db_from_client
 
 BASE = "/api/v1/building-reception"
 
@@ -25,28 +26,28 @@ async def _create_building(
     client: AsyncClient,
     token: str,
     *,
-    name: str = "בניין א",
+    name: str | None = None,
     floors_count: int = 2,
     units_per_floor: int = 3,
     has_common_areas: bool = True,
     first_unit_number: int = 1,
+    project_id: int | None = None,
 ) -> dict:
-    """Create a building via the API and return the ``BuildingOut`` JSON."""
-    response = await client.post(
-        f"{BASE}/buildings",
-        headers=_auth(token),
-        json={
-            "name": name,
-            "address": "יערות ישראל, מודיעין",
-            "compound_name": "מתחם יערות",
-            "floors_count": floors_count,
-            "units_per_floor": units_per_floor,
-            "has_common_areas": has_common_areas,
-            "first_unit_number": first_unit_number,
-        },
+    """Create a building inside a parent project and return the ``BuildingOut`` JSON.
+
+    Buildings cannot be created over HTTP at the desk; see building_helpers.
+    """
+    return await create_building(
+        client,
+        token,
+        show_in_reception_desk=True,  # desk tests: shown at the desk explicitly
+        project_id=project_id,
+        name=name,
+        floors_count=floors_count,
+        units_per_floor=units_per_floor,
+        has_common_areas=has_common_areas,
+        first_unit_number=first_unit_number,
     )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 def _first_residential_apartment_id(building: dict) -> int:
@@ -104,16 +105,16 @@ class TestBuildingCrud:
         assert len(building["apartments"]) == 6
         assert all(not a["is_common_area"] for a in building["apartments"])
 
-    async def test_create_building_requires_name(
+    async def test_desk_cannot_create_building(
         self, test_client: AsyncClient, admin_token: str
     ):
+        """Buildings are created from a parent project only — never at the desk."""
         response = await test_client.post(
             f"{BASE}/buildings",
             headers=_auth(admin_token),
-            json={"name": "", "floors_count": 1, "units_per_floor": 1},
+            json={"name": "בניין", "project_id": 1, "floors_count": 1, "units_per_floor": 1},
         )
-        # Empty name is rejected by schema validation (min_length=1).
-        assert response.status_code == 422, response.text
+        assert response.status_code == 405, response.text
 
     async def test_list_buildings_reports_apartment_count(
         self, test_client: AsyncClient, admin_token: str
@@ -144,117 +145,332 @@ class TestBuildingCrud:
     async def test_update_building(self, test_client: AsyncClient, admin_token: str):
         created = await _create_building(test_client, admin_token)
         response = await test_client.put(
-            f"{BASE}/buildings/{created['id']}",
+            f"/api/v1/projects/{created['project_id']}/buildings/{created['id']}",
             headers=_auth(admin_token),
             json={"name": "בניין מעודכן"},
         )
         assert response.status_code == 200, response.text
         assert response.json()["name"] == "בניין מעודכן"
 
-    async def test_delete_building(self, test_client: AsyncClient, admin_token: str):
+    async def test_desk_cannot_delete_building(self, test_client: AsyncClient, admin_token: str):
+        """No building deletion at the desk; the building stays intact."""
         created = await _create_building(test_client, admin_token)
         response = await test_client.delete(
             f"{BASE}/buildings/{created['id']}", headers=_auth(admin_token)
         )
-        assert response.status_code == 204, response.text
+        assert response.status_code == 405, response.text
         follow_up = await test_client.get(
             f"{BASE}/buildings/{created['id']}", headers=_auth(admin_token)
         )
-        assert follow_up.status_code == 404
+        assert follow_up.status_code == 200
 
 
 @pytest.mark.asyncio
 @pytest.mark.api
 class TestProjects:
-    async def _create_project(self, client: AsyncClient, token: str, name: str = "מתחם יערות") -> dict:
-        response = await client.post(
-            f"{BASE}/projects",
-            headers=_auth(token),
-            json={"name": name, "description": "פרויקט מגורים"},
-        )
-        assert response.status_code == 200, response.text
-        return response.json()
+    """The desk shows parent projects from `projects` read-only."""
 
-    async def test_create_and_list_projects(self, test_client: AsyncClient, admin_token: str):
-        project = await self._create_project(test_client, admin_token)
-        assert project["name"] == "מתחם יערות"
+    async def test_list_projects_returns_parent_projects_with_buildings(
+        self, test_client: AsyncClient, admin_token: str
+    ):
+        db = await db_from_client(test_client)
+        project = await create_project(db, name="מתחם יערות")
+        empty = await create_project(db, name="פרויקט על בלי בניינים")
+        await _create_building(test_client, admin_token, project_id=project.id)
+
         listed = await test_client.get(f"{BASE}/projects", headers=_auth(admin_token))
         assert listed.status_code == 200, listed.text
-        assert any(p["id"] == project["id"] for p in listed.json())
+        by_id = {p["id"]: p for p in listed.json()}
+        assert by_id[project.id]["name"] == "מתחם יערות"
+        assert by_id[project.id]["buildings_count"] == 1
+        # Only projects that own buildings appear at the desk.
+        assert empty.id not in by_id
 
-    async def test_building_created_under_project(self, test_client: AsyncClient, admin_token: str):
-        project = await self._create_project(test_client, admin_token)
-        response = await test_client.post(
-            f"{BASE}/buildings",
-            headers=_auth(admin_token),
-            json={
-                "name": "בניין A",
-                "project_id": project["id"],
-                "floors_count": 1,
-                "units_per_floor": 2,
-                "has_common_areas": False,
-            },
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()["project_id"] == project["id"]
+    async def test_project_detail_lists_its_buildings(self, test_client: AsyncClient, admin_token: str):
+        db = await db_from_client(test_client)
+        project = await create_project(db, name="מתחם א")
+        building = await _create_building(test_client, admin_token, name="בניין A", project_id=project.id)
+        assert building["project_id"] == project.id
 
-        detail = await test_client.get(f"{BASE}/projects/{project['id']}", headers=_auth(admin_token))
-        building_ids = [b["id"] for b in detail.json()["buildings"]]
-        assert response.json()["id"] in building_ids
+        detail = await test_client.get(f"{BASE}/projects/{project.id}", headers=_auth(admin_token))
+        assert detail.status_code == 200, detail.text
+        assert [b["id"] for b in detail.json()["buildings"]] == [building["id"]]
 
     async def test_filter_buildings_by_project(self, test_client: AsyncClient, admin_token: str):
-        project = await self._create_project(test_client, admin_token, name="מתחם ב")
-        await test_client.post(
-            f"{BASE}/buildings",
-            headers=_auth(admin_token),
-            json={"name": "שייך", "project_id": project["id"], "floors_count": 1, "units_per_floor": 1},
-        )
+        db = await db_from_client(test_client)
+        project = await create_project(db, name="מתחם ב")
+        await _create_building(test_client, admin_token, name="שייך", project_id=project.id)
         await _create_building(test_client, admin_token, name="לא שייך")
         filtered = await test_client.get(
-            f"{BASE}/buildings", headers=_auth(admin_token), params={"project_id": project["id"]}
+            f"{BASE}/buildings", headers=_auth(admin_token), params={"project_id": project.id}
         )
-        names = [b["name"] for b in filtered.json()]
-        assert names == ["שייך"]
+        assert [b["name"] for b in filtered.json()] == ["שייך"]
 
-    async def test_create_building_unknown_project_400(self, test_client: AsyncClient, admin_token: str):
-        response = await test_client.post(
-            f"{BASE}/buildings",
+    async def test_desk_cannot_create_edit_or_delete_projects(
+        self, test_client: AsyncClient, admin_token: str
+    ):
+        db = await db_from_client(test_client)
+        project = await create_project(db, name="מתחם ג")
+        await _create_building(test_client, admin_token, project_id=project.id)
+
+        created = await test_client.post(f"{BASE}/projects", headers=_auth(admin_token), json={"name": "x"})
+        updated = await test_client.put(
+            f"{BASE}/projects/{project.id}", headers=_auth(admin_token), json={"name": "y"}
+        )
+        deleted = await test_client.delete(f"{BASE}/projects/{project.id}", headers=_auth(admin_token))
+        assert created.status_code == 405, created.text
+        assert updated.status_code == 405, updated.text
+        assert deleted.status_code == 405, deleted.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.api
+class TestBuildingCreationRules:
+    """BuildingService (the only write path) creates buildings in an active parent project only."""
+
+    async def test_unknown_project_is_rejected(self, test_client: AsyncClient, admin_token: str):
+        with pytest.raises(ValueError):
+            await _create_building(test_client, admin_token, project_id=999999)
+
+    async def test_regular_project_is_rejected(self, test_client: AsyncClient, admin_token: str):
+        db = await db_from_client(test_client)
+        regular = await create_project(db, name="פרויקט רגיל", is_parent_project=False)
+        with pytest.raises(ValueError, match="פרויקט על"):
+            await _create_building(test_client, admin_token, project_id=regular.id)
+
+    async def test_subproject_is_rejected(self, test_client: AsyncClient, admin_token: str):
+        db = await db_from_client(test_client)
+        parent = await create_project(db, name="אב")
+        sub = await create_project(db, name="תת", is_parent_project=False, relation_project=parent.id)
+        with pytest.raises(ValueError, match="פרויקט על"):
+            await _create_building(test_client, admin_token, project_id=sub.id)
+
+    async def test_archived_parent_project_is_rejected(self, test_client: AsyncClient, admin_token: str):
+        db = await db_from_client(test_client)
+        archived = await create_project(db, name="בארכיון", is_active=False)
+        with pytest.raises(ValueError, match="ארכיון"):
+            await _create_building(test_client, admin_token, project_id=archived.id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.api
+class TestBuildingProjectIsImmutable:
+    """A building's project is fixed at creation — no API, service or ORM path may change it."""
+
+    async def test_update_with_project_id_is_rejected(self, test_client: AsyncClient, admin_token: str):
+        db = await db_from_client(test_client)
+        other = await create_project(db, name="פרויקט על אחר")
+        building = await _create_building(test_client, admin_token)
+
+        for value in (other.id, building["project_id"], None):
+            response = await test_client.put(
+                f"/api/v1/projects/{building['project_id']}/buildings/{building['id']}",
+                headers=_auth(admin_token),
+                json={"name": "שם חדש", "project_id": value},
+            )
+            assert response.status_code == 422, response.text
+
+        after = await test_client.get(f"{BASE}/buildings/{building['id']}", headers=_auth(admin_token))
+        assert after.json()["project_id"] == building["project_id"]
+        assert after.json()["name"] == building["name"]
+
+    async def test_service_refuses_project_change(self, test_client: AsyncClient, admin_token: str):
+        from types import SimpleNamespace
+        from backend.services.building_service import BuildingService
+
+        building = await _create_building(test_client, admin_token)
+        db = await db_from_client(test_client)
+        fake_update = SimpleNamespace(model_dump=lambda **_: {"project_id": 12345})
+        with pytest.raises(ValueError, match="לא ניתן לשנות את שיוך הבניין"):
+            await BuildingService(db).update_building(building["id"], fake_update)
+
+    async def test_orm_refuses_project_change(self, test_client: AsyncClient, admin_token: str):
+        from backend.models.building import Building, BuildingProjectAssignmentImmutable
+
+        db = await db_from_client(test_client)
+        other = await create_project(db, name="פרויקט על שלישי")
+        building = await _create_building(test_client, admin_token)
+        row = await db.get(Building, building["id"])
+        with pytest.raises(BuildingProjectAssignmentImmutable):
+            row.project_id = other.id
+        assert row.project_id == building["project_id"]
+
+    async def test_details_editable_when_project_archived(
+        self, test_client: AsyncClient, admin_token: str
+    ):
+        db = await db_from_client(test_client)
+        project = await create_project(db, name="יעבור לארכיון")
+        building = await _create_building(test_client, admin_token, project_id=project.id)
+        project.is_active = False
+        await db.commit()
+
+        response = await test_client.put(
+            f"/api/v1/projects/{building['project_id']}/buildings/{building['id']}",
             headers=_auth(admin_token),
-            json={"name": "x", "project_id": 999999, "floors_count": 1, "units_per_floor": 1},
+            json={"name": "שם אחרי ארכיון", "address": "כתובת חדשה"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["name"] == "שם אחרי ארכיון"
+        assert response.json()["project_id"] == project.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.api
+class TestParentProjectWithBuildings:
+    """A parent project that owns buildings can't be deleted or change type; archiving is allowed."""
+
+    async def _project_with_building(self, client: AsyncClient, token: str, name: str):
+        db = await db_from_client(client)
+        project = await create_project(db, name=name)
+        await _create_building(client, token, project_id=project.id)
+        return db, project
+
+    async def test_hard_delete_is_refused_before_any_deletion(
+        self, test_client: AsyncClient, admin_token: str
+    ):
+        from backend.models.budget import Budget
+        from backend.models.project import Project
+
+        db, project = await self._project_with_building(test_client, admin_token, "למחיקה")
+        db.add(Budget(project_id=project.id, category="ניקיון", amount=100, start_date=datetime(2026, 1, 1).date()))
+        await db.commit()
+
+        response = await test_client.request(
+            "DELETE",
+            f"/api/v1/projects/{project.id}",
+            headers=_auth(admin_token),
+            json={"password": "testpass123"},
+        )
+        assert response.status_code == 400, response.text
+        assert "בניינים" in response.json()["detail"]
+
+        from sqlalchemy import func, select
+
+        projects_left = (await db.execute(
+            select(func.count()).select_from(Project).where(Project.id == project.id)
+        )).scalar_one()
+        budgets_left = (await db.execute(
+            select(func.count()).select_from(Budget).where(Budget.project_id == project.id)
+        )).scalar_one()
+        assert projects_left == 1
+        assert budgets_left == 1  # financial data untouched
+
+    async def test_project_service_delete_is_refused(self, test_client: AsyncClient, admin_token: str):
+        from backend.services.project_service import ProjectService
+
+        db, project = await self._project_with_building(test_client, admin_token, "שירות מחיקה")
+        with pytest.raises(ValueError, match="בניינים"):
+            await ProjectService(db).delete(project)
+
+    async def test_cannot_become_regular_project(self, test_client: AsyncClient, admin_token: str):
+        _, project = await self._project_with_building(test_client, admin_token, "לא לרגיל")
+        response = await test_client.put(
+            f"/api/v1/projects/{project.id}",
+            headers=_auth(admin_token),
+            json={"is_parent_project": False},
         )
         assert response.status_code == 400, response.text
 
-    async def test_update_project_edits_name_and_description(
+    async def test_cannot_become_subproject(self, test_client: AsyncClient, admin_token: str):
+        db, project = await self._project_with_building(test_client, admin_token, "לא לתת")
+        other_parent = await create_project(db, name="אב אחר")
+        response = await test_client.put(
+            f"/api/v1/projects/{project.id}",
+            headers=_auth(admin_token),
+            json={"relation_project": other_parent.id},
+        )
+        assert response.status_code == 400, response.text
+
+    async def test_archive_is_allowed_and_keeps_buildings(
         self, test_client: AsyncClient, admin_token: str
     ):
-        project = await self._create_project(test_client, admin_token, name="שם ישן")
-        response = await test_client.put(
-            f"{BASE}/projects/{project['id']}",
-            headers=_auth(admin_token),
-            json={"name": "שם חדש", "description": "תיאור מעודכן"},
+        _, project = await self._project_with_building(test_client, admin_token, "לארכיון")
+        archived = await test_client.post(
+            f"/api/v1/projects/{project.id}/archive", headers=_auth(admin_token)
         )
+        assert archived.status_code == 200, archived.text
+
+        listed = await test_client.get(
+            f"{BASE}/buildings", headers=_auth(admin_token), params={"project_id": project.id}
+        )
+        assert len(listed.json()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.api
+class TestProjectHierarchyIsFixed:
+    """is_parent_project and relation_project are fixed at creation for EVERY project."""
+
+    async def _state(self, db, project_id: int):
+        from sqlalchemy import select
+        from backend.models.project import Project
+
+        return (await db.execute(
+            select(Project.is_parent_project, Project.relation_project).where(Project.id == project_id)
+            .execution_options(populate_existing=True)
+        )).one()
+
+    async def _put(self, client, token, project_id, body):
+        return await client.put(f"/api/v1/projects/{project_id}", headers=_auth(token), json=body)
+
+    async def test_real_changes_are_refused_for_projects_without_buildings(
+        self, test_client: AsyncClient, admin_token: str
+    ):
+        db = await db_from_client(test_client)
+        parent = await create_project(db, name="על ללא בניינים")
+        other_parent = await create_project(db, name="על נוסף")
+        regular = await create_project(db, name="רגיל", is_parent_project=False)
+        sub = await create_project(db, name="תת", is_parent_project=False, relation_project=parent.id)
+
+        cases = [
+            (parent, {"is_parent_project": False}),         # parent -> regular
+            (regular, {"is_parent_project": True}),         # regular -> parent
+            (regular, {"relation_project": parent.id}),     # regular -> subproject
+            (parent, {"relation_project": other_parent.id}),  # parent -> subproject
+            (sub, {"relation_project": other_parent.id}),   # move subproject
+            (sub, {"is_parent_project": True}),             # subproject -> parent
+        ]
+        for project, body in cases:
+            before = await self._state(db, project.id)
+            response = await self._put(test_client, admin_token, project.id, {"name": project.name, **body})
+            assert response.status_code == 400, (body, response.text)
+            assert "סוג הפרויקט" in response.json()["detail"]
+            assert await self._state(db, project.id) == before
+
+    async def test_same_value_or_null_is_accepted(self, test_client: AsyncClient, admin_token: str):
+        db = await db_from_client(test_client)
+        parent = await create_project(db, name="על לעריכה")
+        sub = await create_project(db, name="תת לעריכה", is_parent_project=False, relation_project=parent.id)
+
+        for project, body in [
+            (parent, {"is_parent_project": True, "relation_project": None}),
+            (parent, {"is_parent_project": None}),
+            (sub, {"is_parent_project": False, "relation_project": parent.id}),
+            (sub, {"relation_project": None}),
+        ]:
+            before = await self._state(db, project.id)
+            response = await self._put(test_client, admin_token, project.id, {"name": project.name, **body})
+            assert response.status_code == 200, (body, response.text)
+            assert await self._state(db, project.id) == before
+
+    async def test_regular_edit_keeps_working(self, test_client: AsyncClient, admin_token: str):
+        db = await db_from_client(test_client)
+        parent = await create_project(db, name="על לשינוי שם")
+        response = await self._put(test_client, admin_token, parent.id, {"name": "שם חדש", "city": "ירושלים"})
         assert response.status_code == 200, response.text
         assert response.json()["name"] == "שם חדש"
-        assert response.json()["description"] == "תיאור מעודכן"
+        # Checked in the DB: the PUT response omits is_parent_project (pre-existing).
+        assert await self._state(db, parent.id) == (True, None)
 
-        reloaded = await test_client.get(
-            f"{BASE}/projects/{project['id']}", headers=_auth(admin_token)
-        )
-        assert reloaded.json()["name"] == "שם חדש"
-
-    async def test_delete_project_detaches_buildings(self, test_client: AsyncClient, admin_token: str):
-        project = await self._create_project(test_client, admin_token, name="למחיקה")
-        building = (
-            await test_client.post(
-                f"{BASE}/buildings",
-                headers=_auth(admin_token),
-                json={"name": "בניין", "project_id": project["id"], "floors_count": 1, "units_per_floor": 1},
-            )
-        ).json()
-        deleted = await test_client.delete(f"{BASE}/projects/{project['id']}", headers=_auth(admin_token))
-        assert deleted.status_code == 204, deleted.text
-        after = await test_client.get(f"{BASE}/buildings/{building['id']}", headers=_auth(admin_token))
-        assert after.json()["project_id"] is None
+    async def test_put_response_returns_real_parent_flag(self, test_client: AsyncClient, admin_token: str):
+        db = await db_from_client(test_client)
+        parent = await create_project(db, name="על לתשובה")
+        regular = await create_project(db, name="רגיל לתשובה", is_parent_project=False)
+        for project, expected in ((parent, True), (regular, False)):
+            response = await self._put(test_client, admin_token, project.id, {"name": project.name, "city": "חיפה"})
+            assert response.status_code == 200, response.text
+            assert response.json()["is_parent_project"] is expected
+            assert (await self._state(db, project.id)).is_parent_project is expected
 
 
 @pytest.mark.asyncio
@@ -532,7 +748,7 @@ class TestKeys:
             headers=_auth(admin_token),
             json={"direction": "out", "counterparty_name": "מישהו"},
         )
-        assert response.status_code == 400, response.text
+        assert response.status_code == 404, response.text  # unknown entity: the desk guard answers 404
 
 
 @pytest.mark.asyncio
@@ -617,19 +833,14 @@ class TestPermissions:
         read = await test_client.get(f"{BASE}/buildings", headers=_auth(member_token))
         assert read.status_code == 403, read.text
 
-        write = await test_client.post(
-            f"{BASE}/buildings",
-            headers=_auth(member_token),
-            json={"name": "בניין", "floors_count": 1, "units_per_floor": 1},
-        )
-        assert write.status_code == 403, write.text
-
-    async def test_member_cannot_delete_building(
+    async def test_member_cannot_edit_building(
         self, test_client: AsyncClient, admin_token: str, member_token: str
     ):
         created = await _create_building(test_client, admin_token)
-        response = await test_client.delete(
-            f"{BASE}/buildings/{created['id']}", headers=_auth(member_token)
+        response = await test_client.put(
+            f"/api/v1/projects/{created['project_id']}/buildings/{created['id']}",
+            headers=_auth(member_token),
+            json={"name": "שם אסור"},
         )
         assert response.status_code == 403, response.text
 
@@ -642,8 +853,9 @@ class TestPermissions:
         member_user: User,
     ):
         """A desk operator granted BUILDING_RECEPTION write manages the contents
-        (e.g. apartments) but is still denied creating or deleting whole
-        buildings, which are gated on the admin-only BUILDING resource."""
+        (e.g. apartments) but is still denied editing whole buildings, which is
+        gated on the admin-only BUILDING resource. Creating/deleting buildings
+        does not exist at the desk for anyone."""
         from backend.iam.models import ResourcePolicy
 
         for action in ("read", "write"):
@@ -668,19 +880,13 @@ class TestPermissions:
         )
         assert add_apartment.status_code == 200, add_apartment.text
 
-        # Structure: the desk operator may NOT create a building.
-        create_building = await test_client.post(
-            f"{BASE}/buildings",
+        # Structure: the desk operator may NOT edit the building itself.
+        edit_building = await test_client.put(
+            f"/api/v1/projects/{building['project_id']}/buildings/{building['id']}",
             headers=_auth(member_token),
-            json={"name": "בניין אסור", "floors_count": 1, "units_per_floor": 1},
+            json={"name": "שם אסור"},
         )
-        assert create_building.status_code == 403, create_building.text
-
-        # ...nor delete one.
-        delete_building = await test_client.delete(
-            f"{BASE}/buildings/{building['id']}", headers=_auth(member_token)
-        )
-        assert delete_building.status_code == 403, delete_building.text
+        assert edit_building.status_code == 403, edit_building.text
 
 
 @pytest.mark.asyncio
@@ -990,7 +1196,7 @@ class TestApartmentCrud:
             headers=_auth(admin_token),
             json={"building_id": 999999, "floor": 1, "unit_number": "1"},
         )
-        assert response.status_code == 400, response.text
+        assert response.status_code == 404, response.text  # unknown entity: the desk guard answers 404
 
     async def test_delete_apartment(self, test_client: AsyncClient, admin_token: str):
         building = await _create_building(test_client, admin_token)

@@ -1,16 +1,19 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from sqlalchemy import String, DateTime, Text
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.db.base import Base
 
 
 class BuildingProject(Base):
-    """Reception-desk project (פרויקט) grouping several buildings.
+    """LEGACY reception-desk project table — no longer used by the application.
 
-    Kept separate from the system-wide finance/tasks ``Project`` model — this is
-    purely a desk-level container so a complex/site can hold multiple buildings.
+    Buildings now belong directly to a parent project in ``projects``
+    (migration buildings_link_to_projects.sql). The table and this model are
+    kept only as a backup until that migration is fully verified; they are
+    removed together in the later cleanup step (create_all would otherwise
+    recreate a dropped table while this model is still registered).
     """
     __tablename__ = "building_projects"
 
@@ -19,8 +22,4 @@ class BuildingProject(Base):
     description: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
-    )
-
-    buildings: Mapped[list["Building"]] = relationship(
-        "Building", back_populates="project", order_by="Building.name"
     )

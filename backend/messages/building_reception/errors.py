@@ -42,6 +42,12 @@ class BuildingReceptionErrorMessages:
     SHARED_DOCUMENT_NOT_ON_APARTMENT = "המסמך אינו שייך לדירה זו"
     WRONG_ADMIN_PASSWORD = "סיסמת המנהל שגויה"
     STORAGE_NOT_CONFIGURED = "אחסון הקבצים אינו מוגדר במערכת. לא ניתן להעלות מסמכים כרגע."
+    BUILDING_PROJECT_IMMUTABLE = "לא ניתן לשנות את שיוך הבניין לפרויקט לאחר יצירתו"
+    PROJECT_NOT_PARENT = "ניתן לשייך בניין לפרויקט על בלבד"
+    PROJECT_ARCHIVED = "לא ניתן ליצור בניין בפרויקט שנמצא בארכיון"
+    PROJECT_HAS_BUILDINGS_DELETE = "לא ניתן למחוק פרויקט שמשויכים אליו בניינים"
+    BUILDING_NAME_TAKEN = "כבר קיים בפרויקט זה בניין או אזור בשם הזה"
+    BUILDING_NOT_SHOWN_AT_DESK = "הבניין אינו מוצג בדלפק"
 
     # --- formatted messages --------------------------------------------
 

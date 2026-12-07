@@ -1,3 +1,4 @@
+import { toProjectUpdatePayload } from '../lib/projectPayload'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { Project, ProjectCreate, BudgetCreate, BudgetWithSpending } from '../types/api'
 import { ProjectAPI, BudgetAPI, CategoryAPI, Category } from '../lib/apiClient'
@@ -883,7 +884,8 @@ const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
         // For updates, we need to send apply_from_period_id separately if it exists
         // If editing from current period, send the current period ID
         // If editing from a specific period, send that period ID
-        const updateData: any = { ...projectData }
+        // A project's type and parent are fixed at creation: never send them on edit.
+        const updateData: any = toProjectUpdatePayload(projectData as unknown as Record<string, unknown>)
         if (selectedPeriodId && formData.contract_duration_months) {
           // Always send the period ID - either current or selected
           updateData.apply_from_period_id = selectedPeriodId

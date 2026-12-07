@@ -585,10 +585,13 @@ export interface Building {
   name: string
   address: string | null
   compound_name: string | null
-  project_id: number | null
+  /** Parent project (פרויקט על) — fixed at creation, never changes. */
+  project_id: number
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
+  /** Shown at the reception desk (not a permission). */
+  show_in_reception_desk: boolean
   created_at: string
   apartments: Apartment[]
 }
@@ -599,34 +602,30 @@ export interface BuildingListItem {
   name: string
   address: string | null
   compound_name: string | null
-  project_id: number | null
+  project_id: number
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
+  show_in_reception_desk: boolean
   created_at: string
   apartments_count: number
 }
 
+/** Body of POST /projects/{id}/buildings. No project_id: it comes from the URL. */
 export interface BuildingCreate {
+  /** The area (אזור) inside the project; unique per project. */
   name: string
   address?: string | null
   compound_name?: string | null
-  project_id?: number | null
   floors_count: number
   units_per_floor: number
   has_common_areas: boolean
   /** Number of the first residential unit; the rest ascend sequentially. */
   first_unit_number?: number
+  show_in_reception_desk?: boolean
 }
 
-export interface BuildingProject {
-  id: number
-  name: string
-  description: string | null
-  created_at: string
-  buildings: BuildingListItem[]
-}
-
+/** A parent project (פרויקט על) as shown at the reception desk (read-only). */
 export interface BuildingProjectListItem {
   id: number
   name: string
@@ -635,24 +634,13 @@ export interface BuildingProjectListItem {
   buildings_count: number
 }
 
-export interface BuildingProjectCreate {
-  name: string
-  description?: string | null
-}
-
-export interface BuildingProjectUpdate {
-  name?: string
-  description?: string | null
-}
-
+/** Editable building fields. No project_id (fixed at creation) and no floor layout. */
 export interface BuildingUpdate {
   name?: string
   address?: string | null
   compound_name?: string | null
-  project_id?: number | null
-  floors_count?: number
-  units_per_floor?: number
   has_common_areas?: boolean
+  show_in_reception_desk?: boolean
 }
 
 export interface ApartmentUpdate {

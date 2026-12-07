@@ -1,18 +1,15 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
-import { Search, Plus, ChevronLeft, AlertTriangle, X, Trash2 } from 'lucide-react'
+import { Search, Plus, ChevronLeft, AlertTriangle, X } from 'lucide-react'
 import { useAppDispatch, useAppSelector } from '../utils/hooks'
 import type { RootState } from '../store'
 import type {
   Apartment,
   ApartmentCreate,
-  BuildingProjectCreate,
-  BuildingProjectListItem,
   ApartmentDetail,
   ApartmentKey,
   AuthorizedVehicle,
   AuthorizedVehicleCreate,
   Building,
-  BuildingCreate,
   Delivery,
   DeliveryCreate,
   KeyTransferCreate,
@@ -30,13 +27,8 @@ import TaskDetailModal from '../components/task-management/TaskDetailModal'
 import TaskEditModal from '../components/task-management/TaskEditModal'
 import {
   fetchProjects,
-  createProject,
-  updateProject,
-  deleteProject,
   fetchBuildings,
   fetchBuilding,
-  createBuilding,
-  deleteBuilding,
   fetchApartment,
   fetchApartmentTasks,
   closeApartment,
@@ -76,8 +68,6 @@ import BuildingReceptionAPI from '../lib/buildingReceptionApi'
 import { ACCENT, apartmentTitle } from '../components/building-reception/constants'
 import BuildingOverview from '../components/building-reception/BuildingOverview'
 import ApartmentDetailPanel from '../components/building-reception/ApartmentDetailPanel'
-import CreateBuildingModal from '../components/building-reception/CreateBuildingModal'
-import CreateProjectModal from '../components/building-reception/CreateProjectModal'
 import KeyTransferModal from '../components/building-reception/KeyTransferModal'
 import AddVehicleModal from '../components/building-reception/AddVehicleModal'
 import AddTenantModal from '../components/building-reception/AddTenantModal'
@@ -98,10 +88,9 @@ import AddApartmentSharedDocumentModal from '../components/building-reception/Ad
  */
 export default function BuildingReceptionDesk() {
   const dispatch = useAppDispatch()
-  // Only admins may create/edit/delete whole buildings and projects; desk
-  // operators keep managing the contents (apartments, tenants, keys, …).
-  const me = useAppSelector((state: RootState) => state.auth.me)
-  const canManageBuildings = me?.role === 'Admin' || me?.role === 'SuperAdmin'
+  // Projects and buildings are view-only at the desk: they are created and
+  // deleted in the projects area. Desk operators manage the contents
+  // (apartments, tenants, keys, …).
   const buildings = useAppSelector((state: RootState) => state.buildingReception.buildings)
   const activeBuilding = useAppSelector((state: RootState) => state.buildingReception.activeBuilding)
   const activeApartment = useAppSelector((state: RootState) => state.buildingReception.activeApartment)
@@ -111,10 +100,6 @@ export default function BuildingReceptionDesk() {
   const apartmentTasks = useAppSelector((state: RootState) => state.buildingReception.activeApartmentTasks)
   const projects = useAppSelector((state: RootState) => state.buildingReception.projects)
 
-  const [createBuildingOpen, setCreateBuildingOpen] = useState(false)
-  const [createProjectOpen, setCreateProjectOpen] = useState(false)
-  // Non-null means the project modal is open in edit mode for this project.
-  const [editingProject, setEditingProject] = useState<BuildingProjectListItem | null>(null)
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null)
   // "כל הבניינים" overview: stack every building in the project on one screen.
   const [allBuildingsMode, setAllBuildingsMode] = useState(false)
@@ -287,47 +272,6 @@ export default function BuildingReceptionDesk() {
     void dispatch(fetchApartmentTasks(apartment.id))
   }
 
-  const handleCreateBuilding = (payload: BuildingCreate) =>
-    runSubmit(
-      () => dispatch(createBuilding(payload)).unwrap(),
-      () => {
-        setCreateBuildingOpen(false)
-        void dispatch(fetchProjects())
-      },
-    )
-
-  const closeProjectModal = () => {
-    setCreateProjectOpen(false)
-    setEditingProject(null)
-  }
-
-  // One handler for the project modal: update when an edit target is set,
-  // otherwise create a new project.
-  const handleSubmitProject = (payload: BuildingProjectCreate) => {
-    if (editingProject) {
-      void runSubmit(
-        () => dispatch(updateProject({ projectId: editingProject.id, changes: payload })).unwrap(),
-        closeProjectModal,
-      )
-      return
-    }
-    void runSubmit(() => dispatch(createProject(payload)).unwrap(), closeProjectModal)
-  }
-
-  // Delete a building after an explicit confirmation — it wipes the building and
-  // every apartment/record beneath it.
-  const handleDeleteBuilding = (buildingId: number) => {
-    const target = buildings.find((building) => building.id === buildingId)
-    const name = target?.name ?? 'הבניין'
-    if (!window.confirm(`למחוק את "${name}" ואת כל הדירות והרשומות שתחתיו? פעולה זו אינה הפיכה.`)) return
-    void dispatch(deleteBuilding(buildingId))
-  }
-
-  const handleDeleteProject = (projectId: number) => {
-    if (!window.confirm('למחוק את הפרויקט? הבניינים יישארו אך לא ישויכו לפרויקט.')) return
-    if (selectedProjectId === projectId) setSelectedProjectId(null)
-    void dispatch(deleteProject(projectId))
-  }
 
   // Refresh the apartment's task list and the building tile indicators after any
   // task create/update/delete performed through the shared task modals.
@@ -699,11 +643,6 @@ export default function BuildingReceptionDesk() {
         : null,
     [editingApartment],
   )
-  const projectInitial = useMemo(
-    () => (editingProject ? { name: editingProject.name, description: editingProject.description } : null),
-    [editingProject],
-  )
-
   return (
     <div dir="rtl" className="flex flex-col h-full min-h-0">
       <header className="flex items-center gap-4 flex-wrap px-1 pb-4">
@@ -747,58 +686,18 @@ export default function BuildingReceptionDesk() {
       )}
 
       <div className="flex-1 min-h-0 overflow-y-auto px-1 pb-10">
-        {/* TEMP: one-off surface to delete legacy project-less buildings. */}
-        {buildings.some((building) => building.project_id === null) && (
-          <div
-            dir="rtl"
-            className="mb-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-4 py-3"
-          >
-            <p className="text-sm font-bold text-amber-800 dark:text-amber-300 mb-2">
-              בניינים ישנים ללא פרויקט — למחיקה
-            </p>
-            <ul className="flex flex-col gap-2">
-              {buildings
-                .filter((building) => building.project_id === null)
-                .map((building) => (
-                  <li
-                    key={building.id}
-                    className="flex items-center gap-2 bg-white dark:bg-gray-800 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2"
-                  >
-                    <span className="flex-1 text-sm font-bold text-gray-900 dark:text-white">{building.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteBuilding(building.id)}
-                      className="text-sm font-bold text-white px-3 py-1.5 rounded-lg bg-red-500 hover:bg-red-600 flex items-center gap-1.5"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      מחק
-                    </button>
-                  </li>
-                ))}
-            </ul>
-          </div>
-        )}
         <BuildingOverview
           projects={projects}
           selectedProjectId={selectedProjectId}
           buildings={buildings}
           activeBuilding={activeBuilding}
           loading={loadingBuilding}
-          canManageBuildings={canManageBuildings}
           allBuildingsMode={allBuildingsMode}
           overviewBuildings={overviewBuildings}
           overviewLoading={overviewLoading}
           onToggleAllBuildings={() => setAllBuildingsMode((current) => !current)}
           onSelectProject={setSelectedProjectId}
-          onCreateProject={() => {
-            setEditingProject(null)
-            setCreateProjectOpen(true)
-          }}
-          onEditProject={(project) => setEditingProject(project)}
-          onDeleteProject={handleDeleteProject}
           onSelectBuilding={handleSelectBuilding}
-          onCreateBuilding={() => setCreateBuildingOpen(true)}
-          onDeleteBuilding={handleDeleteBuilding}
           onSelectApartment={handleSelectApartment}
           onAddApartment={(floor) => {
             setEditingApartment(null)
@@ -877,23 +776,6 @@ export default function BuildingReceptionDesk() {
         onDeleteClientVisit={handleDeleteClientVisit}
         onAddDocument={() => setAddDocumentOpen(true)}
         onDeleteDocument={handleDeleteDocument}
-      />
-
-      <CreateBuildingModal
-        isOpen={createBuildingOpen}
-        onClose={() => setCreateBuildingOpen(false)}
-        projects={projects}
-        defaultProjectId={selectedProjectId}
-        onSubmit={handleCreateBuilding}
-        submitting={submitting}
-      />
-
-      <CreateProjectModal
-        isOpen={createProjectOpen || editingProject !== null}
-        onClose={closeProjectModal}
-        initial={projectInitial}
-        onSubmit={handleSubmitProject}
-        submitting={submitting}
       />
 
       <CreateTaskModal

@@ -15,6 +15,8 @@ import api from '../lib/api'
 import ProjectTrendsChart from './charts/ProjectTrendsChart'
 import CreateProjectModal from './CreateProjectModal'
 import CreateTransactionModal from './CreateTransactionModal'
+import ProjectBuildingsPanel from './building-reception/ProjectBuildingsPanel'
+import { usePermission } from '../hooks/usePermission'
 import { formatDate } from '../lib/utils'
 
 // Reverse mapping: Hebrew to English (for filtering)
@@ -767,6 +769,8 @@ const getCategoryName = (category: any): string => {
 
 export default function ParentProjectDetail() {
   const { id } = useParams()
+  // Building management needs the `building` permission; viewing the project is not enough.
+  const canManageBuildings = usePermission('read', 'building')
   const navigate = useNavigate()
   
   const [parentProject, setParentProject] = useState<ProjectWithFinance | null>(null)
@@ -1302,6 +1306,15 @@ export default function ParentProjectDetail() {
           )}
         </motion.div>
       </div>
+
+      {/* Building management (פרויקט על) — only with the `building` permission */}
+      {canManageBuildings && parentProject && (
+        <ProjectBuildingsPanel
+          projectId={parentProject.id}
+          projectName={parentProject.name}
+          projectActive={parentProject.is_active !== false}
+        />
+      )}
 
       {/* Consolidated Transactions Table */}
       <ConsolidatedTransactionsTable
