@@ -73,7 +73,7 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
     settingsHref: '/projects/settings'
   },
   {
-    name: 'דוחות',
+    name: 'ייצוא נתונים',
     href: '/reports',
     icon: BarChart3,
     description: 'דוחות פיננסיים ומעקב',
