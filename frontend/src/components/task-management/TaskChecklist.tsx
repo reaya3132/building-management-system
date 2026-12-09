@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { CheckSquare, CheckCircle, Trash2, Loader2, Plus, UserPlus, X, ChevronDown, Pencil, Check } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { TaskChecklistAPI, type TaskChecklistItem } from '../../lib/apiClient'
@@ -12,10 +12,42 @@ interface Participant {
 }
 
 interface TaskChecklistProps {
-  taskId: number
+  /**
+   * Existing task: every change is saved to the server straight away.
+   * Omit it for a task that is still being created — the checklist then runs in
+   * draft mode (see `draftItems`) and nothing is saved until the task is.
+   */
+  taskId?: number
   canEdit: boolean
   participants?: Participant[]
   currentUserId?: number
+  /** Draft mode: the item texts, owned by the parent form. */
+  draftItems?: string[]
+  /** Draft mode: called with the new list after every add / edit / delete. */
+  onDraftChange?: (items: string[]) => void
+  /** Draft mode: called with the text typed in the "add" field, so the parent can keep a half-typed item. */
+  onPendingTextChange?: (text: string) => void
+}
+
+/** Wraps a draft item's text in the server item shape so one renderer serves both modes. */
+function draftToItem(text: string, index: number): TaskChecklistItem {
+  return {
+    id: index,
+    task_id: 0,
+    text,
+    is_completed: false,
+    sort_order: index,
+    created_at: '',
+    assigned_to_user_id: null,
+    assigned_user_name: null,
+    assigned_user_avatar: null,
+    assigned_user_color: null,
+    handled_by_user_id: null,
+    handled_by_user_name: null,
+    handled_by_user_avatar: null,
+    handled_by_user_color: null,
+    handled_at: null,
+  }
 }
 
 function UserInitials({ name, color, size = 'sm' }: { name: string; color?: string | null; size?: 'sm' | 'xs' }) {
@@ -107,8 +139,19 @@ function AssignmentDropdown({
   )
 }
 
-export default function TaskChecklist({ taskId, canEdit, participants = [], currentUserId }: TaskChecklistProps) {
-  const [items, setItems] = useState<TaskChecklistItem[]>([])
+export default function TaskChecklist({
+  taskId,
+  canEdit,
+  participants = [],
+  currentUserId,
+  draftItems,
+  onDraftChange,
+  onPendingTextChange,
+}: TaskChecklistProps) {
+  const isDraft = taskId === undefined
+  const [serverItems, setItems] = useState<TaskChecklistItem[]>([])
+  const draftAsItems = useMemo(() => (draftItems ?? []).map(draftToItem), [draftItems])
+  const items = isDraft ? draftAsItems : serverItems
   const [loading, setLoading] = useState(false)
   const [newItemText, setNewItemText] = useState('')
   const [addingItem, setAddingItem] = useState(false)
@@ -121,6 +164,7 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
   const [savingEditId, setSavingEditId] = useState<number | null>(null)
 
   useEffect(() => {
+    if (taskId === undefined) return
     let cancelled = false
     setLoading(true)
     TaskChecklistAPI.list(taskId)
@@ -137,6 +181,12 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
   const handleAdd = useCallback(async () => {
     const text = newItemText.trim()
     if (!text || addingItem) return
+    if (taskId === undefined) {
+      onDraftChange?.([...(draftItems ?? []), text])
+      setNewItemText('')
+      onPendingTextChange?.('')
+      return
+    }
     setAddingItem(true)
     try {
       const created = await TaskChecklistAPI.create(taskId, text)
@@ -145,10 +195,10 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
     } finally {
       setAddingItem(false)
     }
-  }, [taskId, newItemText, addingItem])
+  }, [taskId, newItemText, addingItem, draftItems, onDraftChange, onPendingTextChange])
 
   const handleToggle = useCallback(async (item: TaskChecklistItem) => {
-    if (togglingItemId === item.id) return
+    if (taskId === undefined || togglingItemId === item.id) return
     const nextValue = !item.is_completed
     // Optimistic update
     setItems((prev) =>
@@ -171,6 +221,10 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
 
   const handleDelete = useCallback(async (item: TaskChecklistItem) => {
     if (deletingItemId === item.id) return
+    if (taskId === undefined) {
+      onDraftChange?.((draftItems ?? []).filter((_, index) => index !== item.id))
+      return
+    }
     setItems((prev) => prev.filter((i) => i.id !== item.id))
     setDeletingItemId(item.id)
     try {
@@ -188,10 +242,11 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
     } finally {
       setDeletingItemId(null)
     }
-  }, [taskId, deletingItemId])
+  }, [taskId, deletingItemId, draftItems, onDraftChange])
 
   const handleAssign = useCallback(async (itemId: number, userId: number) => {
     setAssignDropdownItemId(null)
+    if (taskId === undefined) return
     setAssigningItemId(itemId)
     try {
       const updated = await TaskChecklistAPI.update(taskId, itemId, { assigned_to_user_id: userId })
@@ -203,6 +258,7 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
 
   const handleClearAssignment = useCallback(async (itemId: number) => {
     setAssignDropdownItemId(null)
+    if (taskId === undefined) return
     setAssigningItemId(itemId)
     try {
       const updated = await TaskChecklistAPI.update(taskId, itemId, { clear_assignment: true })
@@ -231,6 +287,11 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
       cancelEdit()
       return
     }
+    if (taskId === undefined) {
+      onDraftChange?.((draftItems ?? []).map((existing, index) => (index === item.id ? text : existing)))
+      cancelEdit()
+      return
+    }
     setSavingEditId(item.id)
     try {
       const updated = await TaskChecklistAPI.update(taskId, item.id, { text })
@@ -239,7 +300,7 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
     } finally {
       setSavingEditId(null)
     }
-  }, [taskId, editText, cancelEdit, savingEditId])
+  }, [taskId, editText, cancelEdit, savingEditId, draftItems, onDraftChange])
 
   return (
     <div className="border-t border-gray-200 dark:border-gray-600 pt-3 mt-3">
@@ -255,7 +316,7 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
         </div>
       ) : (
         <>
-          {total > 0 && (
+          {!isDraft && total > 0 && (
             <div className="mb-3">
               <div className="flex items-center gap-2 mb-1">
                 <div className="flex-1 bg-gray-200 dark:bg-gray-700 rounded-full h-2">
@@ -292,13 +353,15 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
                   key={item.id}
                   className="flex items-start gap-2 py-1.5 group"
                 >
-                  <input
-                    type="checkbox"
-                    checked={item.is_completed}
-                    onChange={() => handleToggle(item)}
-                    disabled={togglingItemId === item.id}
-                    className="w-4 h-4 mt-0.5 accent-emerald-600 flex-shrink-0 cursor-pointer disabled:cursor-wait"
-                  />
+                  {!isDraft && (
+                    <input
+                      type="checkbox"
+                      checked={item.is_completed}
+                      onChange={() => handleToggle(item)}
+                      disabled={togglingItemId === item.id}
+                      className="w-4 h-4 mt-0.5 accent-emerald-600 flex-shrink-0 cursor-pointer disabled:cursor-wait"
+                    />
+                  )}
                   <div className="flex-1 min-w-0">
                     {editingItemId === item.id ? (
                       <div className="flex items-center gap-1">
@@ -371,8 +434,8 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
                   </div>
 
                   <div className="flex items-center gap-1 flex-shrink-0">
-                    {/* Assigned user display / assignment button */}
-                    {item.assigned_to_user_id && item.assigned_user_name ? (
+                    {/* Assigned user display / assignment button (not available in draft mode) */}
+                    {isDraft ? null : item.assigned_to_user_id && item.assigned_user_name ? (
                       <div className="relative">
                         <button
                           type="button"
@@ -481,7 +544,10 @@ export default function TaskChecklist({ taskId, canEdit, participants = [], curr
               <input
                 type="text"
                 value={newItemText}
-                onChange={(e) => setNewItemText(e.target.value)}
+                onChange={(e) => {
+                  setNewItemText(e.target.value)
+                  onPendingTextChange?.(e.target.value)
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault()

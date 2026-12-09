@@ -24,6 +24,7 @@ import RecordButton from './RecordButton'
 import ParticipantPicker from './ParticipantPicker'
 import AssigneePicker from './AssigneePicker'
 import LabelPicker from './LabelPicker'
+import TaskChecklist from './TaskChecklist'
 import SearchableSelect from './SearchableSelect'
 import type { ComboOption } from './SearchableMultiSelect'
 
@@ -199,6 +200,9 @@ export default function CreateTaskModal({
   const [createError, setCreateError] = useState<string | null>(null)
   const [createPendingFiles, setCreatePendingFiles] = useState<File[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
+  // Checklist items to create together with the task, plus the text being typed.
+  const [checklistItems, setChecklistItems] = useState<string[]>([])
+  const [checklistDraft, setChecklistDraft] = useState('')
 
   const showLinkage = Array.isArray(buildings) && Array.isArray(projects)
 
@@ -208,6 +212,8 @@ export default function CreateTaskModal({
     if (!isOpen) return
     setCreateError(null)
     setCreatePendingFiles([])
+    setChecklistItems([])
+    setChecklistDraft('')
     if (fileInputRef.current) fileInputRef.current.value = ''
     setProjectId(defaultProjectId ?? null)
     setBuildingId(defaultBuildingId ?? null)
@@ -344,6 +350,8 @@ export default function CreateTaskModal({
         assigned_to_user_ids: createForm.assigned_to_user_ids,
         label_ids: createForm.label_ids,
         participant_ids: createForm.participant_ids,
+        // A half-typed item still in the input is included, so it is not lost on submit.
+        checklist_items: [...checklistItems, checklistDraft.trim()].filter(Boolean),
         ...recurrence,
         requires_closure_approval: createForm.requires_closure_approval,
         is_backlog: !!defaultBacklog && taskType === 'no_date',
@@ -369,6 +377,8 @@ export default function CreateTaskModal({
 
   const handleClose = () => {
     setCreatePendingFiles([])
+    setChecklistItems([])
+    setChecklistDraft('')
     onClose()
   }
 
@@ -629,6 +639,13 @@ export default function CreateTaskModal({
             )}
           />
         </div>
+
+        <TaskChecklist
+          canEdit
+          draftItems={checklistItems}
+          onDraftChange={setChecklistItems}
+          onPendingTextChange={setChecklistDraft}
+        />
 
         <div className="flex items-center gap-2">
           <input
