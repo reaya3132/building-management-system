@@ -36,6 +36,7 @@ const TaskManagement = React.lazy(() => import('./pages/TaskManagement'))
 const BuildingReceptionDesk = React.lazy(() => import('./pages/BuildingReceptionDesk'))
 const CollectionTasks = React.lazy(() => import('./pages/CollectionTasks'))
 const LegalProceedings = React.lazy(() => import('./pages/LegalProceedings'))
+const ReportCatalog = React.lazy(() => import('./pages/ReportCatalog'))
 const LegalProceedingPage = React.lazy(() => import('./pages/LegalProceedingPage'))
 const TaskCalendar = React.lazy(() => import('./pages/TaskCalendar'))
 const UserPermissions = React.lazy(() => import('./pages/UserPermissions'))
@@ -52,6 +53,7 @@ const CategoriesPage = React.lazy(() => import('./pages/inventory/CategoriesPage
 const ConfirmTransferPage = React.lazy(() => import('./pages/inventory/ConfirmTransferPage'))
 import { logout, fetchMe } from './store/slices/authSlice'
 import { fetchUserPermissions, clearPermissions, selectHasAnyAccess } from './store/slices/permissionsSlice'
+import { CHECKLIST_RESOURCES } from './lib/reportCatalogApi'
 import { Sidebar, MobileSidebar } from './components/ui/Sidebar'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { InventorySettingsProvider, useInventorySettings } from './contexts/InventorySettingsContext'
@@ -102,8 +104,9 @@ function RequireAuth({ children }: { children: JSX.Element }) {
   return children
 }
 
-function RequirePermission({ resource, children }: { resource: string; children: JSX.Element }) {
-  const canAccess = useSelector(selectHasAnyAccess(resource))
+function RequirePermission({ resource, children }: { resource: string | string[]; children: JSX.Element }) {
+  const canAccess = useSelector((s: RootState) =>
+    ([] as string[]).concat(resource).some((r) => selectHasAnyAccess(r)(s)))
   const permissionsLoaded = useSelector((s: RootState) => s.permissions.loaded)
   if (!permissionsLoaded) return null
   if (!canAccess) return <AccessDenied />
@@ -300,6 +303,7 @@ function AppContent() {
               <Route path="/collection-tasks" element={<RequireAuth><RequirePermission resource="collection_task"><CollectionTasks /></RequirePermission></RequireAuth>} />
               <Route path="/legal-proceedings" element={<RequireAuth><RequirePermission resource="legal_proceeding"><LegalProceedings /></RequirePermission></RequireAuth>} />
               <Route path="/legal-proceedings/:proceedingId" element={<RequireAuth><RequirePermission resource="legal_proceeding"><LegalProceedingPage /></RequirePermission></RequireAuth>} />
+              <Route path="/report-catalog" element={<RequireAuth><RequirePermission resource={CHECKLIST_RESOURCES}><ReportCatalog /></RequirePermission></RequireAuth>} />
               <Route path="/task-calendar" element={<Navigate to="/task-management" replace />} />
               <Route path="/inventory" element={<RequireAuth><InventoryLayout /></RequireAuth>}>
                 <Route index element={<InventoryDashboard />} />
