@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from backend.db.migration_owned import MIGRATION_OWNED
 from backend.db.schema_check import find_schema_mismatches
 from backend.models.apartment import Apartment
 from backend.models.building import Building
@@ -49,12 +50,15 @@ def _rollback_with(tmp_path: Path, run_id: str | None) -> Path:
 
 
 async def _mismatches(db: str) -> list[str]:
+    """Startup-check problems, without those of migration-owned tables (checklists:
+    their own tests; this database is built by create_all, without their markers)."""
     engine = create_async_engine(pg.sqlalchemy_url(db), poolclass=NullPool)
     try:
         async with engine.connect() as conn:
-            return await find_schema_mismatches(conn)
+            problems = await find_schema_mismatches(conn)
     finally:
         await engine.dispose()
+    return [p for p in problems if not any(m.path in p for m in MIGRATION_OWNED)]
 
 
 async def _column_exists(db: str) -> bool:

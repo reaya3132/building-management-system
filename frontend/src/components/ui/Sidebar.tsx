@@ -23,7 +23,8 @@ import {
   Package,
   SlidersHorizontal,
   Wallet,
-  Scale
+  Scale,
+  ListChecks
 } from 'lucide-react'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useInventorySettings } from '../../contexts/InventorySettingsContext'
@@ -31,6 +32,7 @@ import { cn } from '../../lib/utils'
 import { useSelector } from 'react-redux'
 import type { RootState } from '../../store'
 import type { Permission } from '../../store/slices/permissionsSlice'
+import { CHECKLIST_RESOURCES } from '../../lib/reportCatalogApi'
 import { Logo } from './Logo'
 
 interface NavigationItem {
@@ -39,7 +41,8 @@ interface NavigationItem {
   icon: React.ComponentType<{ className?: string }>
   description: string
   adminOnly?: boolean
-  permission?: { resource: string }
+  /** Shown when the user has any permission on the resource (or on any of the list). */
+  permission?: { resource: string | string[] }
   settingsHref?: string
   onSettingsClick?: () => void
 }
@@ -109,6 +112,13 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
     permission: { resource: 'legal_proceeding' }
   },
   {
+    name: 'צ׳קליסטים',
+    href: '/report-catalog',
+    icon: ListChecks,
+    description: 'ניהול צ׳קליסטים',
+    permission: { resource: CHECKLIST_RESOURCES }
+  },
+  {
     name: 'דלפק הבניין',
     href: '/building-reception',
     icon: Building2,
@@ -162,8 +172,8 @@ function filterNavigationItems(
     if (!item.permission) return true
     if (isAdmin) return true
 
-    const { resource } = item.permission
-    return permissions.some(p => p.resource_type === resource)
+    const resources = ([] as string[]).concat(item.permission.resource)
+    return permissions.some(p => resources.includes(p.resource_type))
   })
 }
 
