@@ -209,6 +209,9 @@ class TaskCreate(TaskBase):
     assigned_to_user_ids: list[int] = []
     # Create this task as a linked task of an existing (main) task.
     parent_task_id: int | None = None
+    # Checklist item texts to create together with the task (in order).
+    # Blank entries are ignored.
+    checklist_items: list[str] = []
 
 
 class TaskUpdate(BaseModel):
