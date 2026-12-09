@@ -9,6 +9,7 @@ import type { Task, TaskStatus, TaskLabelType, RecurrenceRule, UserForTask } fro
 import { useDeleteTaskLabel } from './useDeleteTaskLabel'
 import RecordButton from './RecordButton'
 import AssigneePicker from './AssigneePicker'
+import TaskChecklist from './TaskChecklist'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -134,6 +135,9 @@ export default function CreateEventModal({ isOpen, onClose, initialEventType, on
   const [createError, setCreateError] = useState<string | null>(null)
   const [createPendingFiles, setCreatePendingFiles] = useState<File[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
+  // Checklist items created together with the task, plus the text still in the add field.
+  const [checklistItems, setChecklistItems] = useState<string[]>([])
+  const [checklistDraft, setChecklistDraft] = useState('')
 
   // -- Label creation --
   const [newLabelName, setNewLabelName] = useState('')
@@ -175,6 +179,8 @@ export default function CreateEventModal({ isOpen, onClose, initialEventType, on
 
     setCreateError(null)
     setCreatePendingFiles([])
+    setChecklistItems([])
+    setChecklistDraft('')
     setNewLabelName('')
     setNewLabelColor('#3B82F6')
     if (fileInputRef.current) fileInputRef.current.value = ''
@@ -281,6 +287,8 @@ export default function CreateEventModal({ isOpen, onClose, initialEventType, on
         assigned_to_user_ids: createForm.assigned_to_user_ids,
         label_ids: createForm.label_ids,
         participant_ids: createForm.participant_ids,
+        // A half-typed item still in the add field is included so it is not lost on submit.
+        checklist_items: [...checklistItems, checklistDraft.trim()].filter(Boolean),
         recurrence_rule: recurrence_rule || '',
         recurrence_end_date: recurrence_end_date || undefined,
         requires_closure_approval: createForm.requires_closure_approval,
@@ -466,6 +474,14 @@ export default function CreateEventModal({ isOpen, onClose, initialEventType, on
           <textarea id="ce-description" value={createForm.description} onChange={(e) => setCreateForm(f => ({ ...f, description: e.target.value }))} rows={2}
             className="w-full px-3 py-1.5 border rounded-lg text-sm border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100" />
         </div>
+
+        {/* checklist (created together with the task) */}
+        <TaskChecklist
+          canEdit
+          draftItems={checklistItems}
+          onDraftChange={setChecklistItems}
+          onPendingTextChange={setChecklistDraft}
+        />
 
         {/* super task (admin-only) */}
         {isAdmin && (

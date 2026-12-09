@@ -1364,6 +1364,11 @@ async def create_task(
     for uid in participant_ids:
         if uid not in assignee_id_set:
             db.add(TaskParticipant(task_id=created.id, user_id=uid, response_status=ParticipantResponse.PENDING))
+    # Checklist items are written in the same transaction as the task, so a
+    # failure never leaves a task with a partial checklist.
+    checklist_texts = [t.strip() for t in (getattr(data, "checklist_items", None) or []) if t and t.strip()]
+    for index, text in enumerate(checklist_texts):
+        db.add(TaskChecklistItem(task_id=created.id, text=text, sort_order=index))
     await db.flush()
     # Assigning `task.assignees` on the new object leaves its `participants`
     # collection in a stale "loaded-empty" state; expire it so the re-fetch's
