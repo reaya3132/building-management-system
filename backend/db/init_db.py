@@ -7,7 +7,9 @@ This file creates missing tables via create_all (which never alters existing
 tables). A small set of *additive, idempotent* column migrations that create_all
 cannot apply to pre-existing tables are applied explicitly on startup — see
 ``_apply_additive_migrations``. Larger schema changes still go through the SQL
-scripts in backend/migrations/.
+scripts in backend/migrations/. Tables owned by such a script (backend/db/migration_owned.py)
+are never created here on an existing database: only on a brand-new one, with
+the same ownership markers the scripts write.
 """
 import logging
 
@@ -15,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from backend.db.base import Base
+from backend.db.migration_owned import MIGRATION_OWNED, MIGRATION_OWNED_TABLES
 from backend.db.schema_check import verify_schema
 
 logger = logging.getLogger(__name__)
@@ -129,6 +132,22 @@ async def _apply_additive_migrations(conn: AsyncConnection) -> None:
             logger.warning("Additive migration failed: %s", statement, exc_info=True)
 
 
+async def _has_table(conn: AsyncConnection, name: str) -> bool:
+    return (await conn.execute(text("SELECT to_regclass(:n) IS NOT NULL"), {"n": name})).scalar()
+
+
+async def _mark_migration_owned(conn: AsyncConnection) -> None:
+    """Brand-new database: create_all built the migration-owned tables from the models
+    (the same shape the scripts create, checked by the PostgreSQL migration tests);
+    write the scripts' ownership markers so rollbacks and the startup check accept them."""
+    for migration in MIGRATION_OWNED:
+        marker = migration.marker.replace("'", "''")
+        for table in migration.tables:
+            await conn.execute(text(f"COMMENT ON TABLE \"{table}\" IS '{marker}'"))
+        for table, constraint in migration.constraints:
+            await conn.execute(text(f"COMMENT ON CONSTRAINT \"{constraint}\" ON \"{table}\" IS '{marker}'"))
+
+
 async def init_database(engine: AsyncEngine):
     """
     Initialize database — create all tables, enums, and indexes from SQLAlchemy models,
@@ -143,9 +162,18 @@ async def init_database(engine: AsyncEngine):
     # mismatch raises and stops startup.
     async with engine.connect() as conn:
         await verify_schema(conn)
+        brand_new = conn.dialect.name == "postgresql" and not await _has_table(conn, "buildings")
 
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        if conn.dialect.name == "postgresql" and not brand_new:
+            # Existing database: migration-owned tables come only from their scripts
+            # (verify_schema above already refused to start if any is missing).
+            tables = [t for t in Base.metadata.sorted_tables if t.name not in MIGRATION_OWNED_TABLES]
+            await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
+        else:
+            await conn.run_sync(Base.metadata.create_all)
+        if brand_new:
+            await _mark_migration_owned(conn)
         await _apply_additive_migrations(conn)
 
     print("Database initialization completed successfully")

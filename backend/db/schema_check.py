@@ -13,6 +13,8 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from backend.db.migration_owned import MIGRATION_OWNED
+
 BUILDINGS_MIGRATION = "backend/migrations/buildings_link_to_projects.sql"
 SHOW_IN_DESK_MIGRATION = "backend/migrations/buildings_add_show_in_reception_desk.sql"
 _PENDING_MIGRATIONS = f"{BUILDINGS_MIGRATION}, then {SHOW_IN_DESK_MIGRATION}"
@@ -92,6 +94,35 @@ _BUILDING_LINKS = text(
 _REQUIRED_BUILDING_LINKS = {("apartments", "building_id"), ("tasks", "building_id")}
 
 
+_TABLE_MARKER = text("SELECT obj_description(to_regclass(:t), 'pg_class')")
+_CONSTRAINT_MARKER = text(
+    """
+    SELECT coalesce(obj_description(c.oid, 'pg_constraint'), '')
+    FROM pg_constraint c
+    WHERE c.conrelid = to_regclass(:t) AND c.conname = :c
+    """
+)
+
+
+async def _migration_owned_mismatches(conn: AsyncConnection) -> list[str]:
+    """Every table / constraint a SQL migration owns must exist with its marker
+    (backend/db/migration_owned.py); startup never creates them on an existing database."""
+    problems: list[str] = []
+    for m in MIGRATION_OWNED:
+        for table in m.tables:
+            if not await _table_exists(conn, table):
+                problems.append(f"{table}: table is missing (run {m.path})")
+            elif (await conn.execute(_TABLE_MARKER, {"t": table})).scalar() != m.marker:
+                problems.append(f"{table}: not created by {m.path} (marker '{m.marker}' missing)")
+        for table, constraint in m.constraints:
+            marker = (await conn.execute(_CONSTRAINT_MARKER, {"t": table, "c": constraint})).scalar()
+            if marker is None:
+                problems.append(f"{table}.{constraint}: constraint is missing (run {m.path})")
+            elif marker != m.marker:
+                problems.append(f"{table}.{constraint}: not created by {m.path} (marker '{m.marker}' missing)")
+    return problems
+
+
 async def _table_exists(conn: AsyncConnection, name: str) -> bool:
     return (await conn.execute(text("SELECT to_regclass(:n) IS NOT NULL"), {"n": name})).scalar()
 
@@ -151,6 +182,7 @@ async def find_schema_mismatches(conn: AsyncConnection) -> list[str]:
     for table, col in sorted(_REQUIRED_BUILDING_LINKS - links):
         problems.append(f"{table}.{col}: missing foreign key to buildings.id")
 
+    problems.extend(await _migration_owned_mismatches(conn))
     return problems
 
 
@@ -170,5 +202,6 @@ async def verify_schema(conn: AsyncConnection) -> None:
         details = "\n  - ".join(problems)
         raise SchemaMismatchError(
             "Database schema does not match this server version. "
-            f"Run the pending migrations ({_PENDING_MIGRATIONS}) before starting the server.\n  - {details}"
+            f"Run the pending migrations ({_PENDING_MIGRATIONS}, and any migration named below) "
+            f"before starting the server.\n  - {details}"
         )

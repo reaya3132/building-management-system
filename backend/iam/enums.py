@@ -76,6 +76,13 @@ class ResourceType(str, Enum):
     CEMS_RETIREMENT = "cems_retirement"
     CEMS_DOCUMENT = "cems_document"
     CEMS_REPORT = "cems_report"
+    # Checklists: one resource type per checklist module (CHECKLIST_MODULES in
+    # backend.models.checklist_item). CHECKLISTS_REPORTS guards the reports module's
+    # folder types and report types; unrelated to REPORT (financial reports export).
+    # Granted by global role (Admin, SuperAdmin) or by a per-user grant with
+    # resource_id "*"; absent from every project-role policy.
+    # READ = view the module's checklists, UPDATE = manage them.
+    CHECKLISTS_REPORTS = "checklists_reports"
 
 
 class GlobalRole(str, Enum):

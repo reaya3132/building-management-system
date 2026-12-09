@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from backend.db.migration_owned import MIGRATION_OWNED
 from backend.db.schema_check import find_schema_mismatches
 from backend.models.project import Project
 from backend.models.user import User, UserRole
@@ -74,6 +75,8 @@ async def _mismatches(db: str) -> list[str]:
 
     The check also requires buildings.show_in_reception_desk and the unique-name index
     (stage 2), which stage 1 alone never creates; those are covered by the stage-2 test.
+    Migration-owned tables (checklists) have their own tests; this database is built by
+    create_all, without their markers.
     """
     engine = create_async_engine(pg.sqlalchemy_url(db), poolclass=NullPool)
     try:
@@ -82,7 +85,8 @@ async def _mismatches(db: str) -> list[str]:
     finally:
         await engine.dispose()
     return [p for p in problems
-            if "show_in_reception_desk" not in p and "ux_buildings_project_name_norm" not in p]
+            if "show_in_reception_desk" not in p and "ux_buildings_project_name_norm" not in p
+            and not any(m.path in p for m in MIGRATION_OWNED)]
 
 
 async def _seed(db: str, test_db) -> dict:

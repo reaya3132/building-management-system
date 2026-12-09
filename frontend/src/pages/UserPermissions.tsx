@@ -74,6 +74,7 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
   building: 'ניהול בניינים',
   collection_task: 'גבייה',
   legal_proceeding: 'הליכים משפטיים',
+  checklists_reports: 'צ׳קליסטים – דוחות',
   cems_warehouse: 'מחסן',
   cems_consumable: 'חומר מתכלה',
   cems_fixed_asset: 'רכוש קבוע',
