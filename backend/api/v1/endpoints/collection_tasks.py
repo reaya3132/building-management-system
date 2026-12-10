@@ -185,6 +185,7 @@ async def _detail(db, user, task_id: int) -> CollectionTaskDetail:
     return CollectionTaskDetail(
         **base.model_dump(),
         description=task.description,
+        has_messages=await repo.has_messages(task_id),
         initial_amount=details.initial_amount,
         initial_vat=_initial_vat(details) if single and details.initial_amount is not None else None,
         total_net_amount=ledger_vat.net if ledger_vat else None,

@@ -89,6 +89,8 @@ export interface CollectionTaskListItem {
 
 export interface CollectionTaskDetail extends CollectionTaskListItem {
   description?: string | null
+  /** The task chat has at least one message (marker on the chat tab). */
+  has_messages?: boolean
   initial_amount?: string | null
   /** `single`: VAT of the initial amount only (adjustments never carry VAT). */
   initial_vat?: CollectionVatFields | null

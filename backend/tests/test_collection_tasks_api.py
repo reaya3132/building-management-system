@@ -732,6 +732,16 @@ class TestChatAndCounters:
         member_unread = (await test_client.get(f"{API}/unread-summary", headers=_auth(member_user))).json()
         assert member_unread["total_unread"] == 0
 
+    async def test_detail_has_messages_flag(self, test_client, admin_user, project):
+        task = await _create(test_client, admin_user, _single(project.id, [admin_user.id]))
+        detail = (await test_client.get(f"{API}/{task['id']}", headers=_auth(admin_user))).json()
+        assert detail["has_messages"] is False
+        posted = await test_client.post(f"/api/v1/tasks/{task['id']}/messages", headers=_auth(admin_user),
+                                        data={"message": "שלום"})
+        assert posted.status_code == 200
+        detail = (await test_client.get(f"{API}/{task['id']}", headers=_auth(admin_user))).json()
+        assert detail["has_messages"] is True
+
     async def test_chat_preview_in_history_is_80_chars(self, test_client, admin_user, project):
         task = await _create(test_client, admin_user, _single(project.id, [admin_user.id]))
         text = "א" * 200
