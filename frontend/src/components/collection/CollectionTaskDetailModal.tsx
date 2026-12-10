@@ -438,7 +438,7 @@ function DetailsTab({ task, can, busy, apply, onChanged, allowExport = true }: D
       {task.description && (
         <div>
           <span className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">תיאור</span>
-          <p className="text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap break-words">{task.description}</p>
+          <p className="text-sm text-red-600 dark:text-red-400 whitespace-pre-wrap break-words">{task.description}</p>
         </div>
       )}
 
