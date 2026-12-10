@@ -23,9 +23,10 @@ ROLLBACK = MIGRATIONS / "rollback_add_report_checklist_catalog.sql"
 VERIFY = MIGRATIONS / "verify_add_report_checklist_catalog.sql"
 TABLES = ("checklist_items", "checklist_item_default_assignees")
 MARKER = "owner:add_report_checklist_catalog"
-# What add_checklist_folder_report_links.sql adds on top of this stage (the models
+# What add_checklist_folder_report_links.sql and add_report_folders.sql add on top of this stage (the models
 # declare it too): removed so create_all matches this stage alone.
-DROP_LATER_STAGE = ("DROP TABLE checklist_folder_type_report_types;"
+DROP_LATER_STAGE = ("DROP TABLE report_folder_addresses; DROP TABLE report_folders;"
+                    " DROP TABLE checklist_folder_type_report_types;"
                     " ALTER TABLE checklist_items DROP CONSTRAINT uq_checklist_items_id_type;")
 
 # Columns, constraints and indexes of the two tables, in a comparable text form.

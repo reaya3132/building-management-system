@@ -51,7 +51,8 @@ async def _catalog_only(name: str, *, with_catalog: bool = True) -> str:
     """Today's schema (stage 1 applied by its migration), without this stage."""
     await pg.create_db(name)
     await pg.create_all(name, include_legal=True)
-    await pg.execute(name, f"DROP TABLE {TABLE}; DROP TABLE checklist_item_default_assignees; DROP TABLE checklist_items;")
+    await pg.execute(name, "DROP TABLE report_folder_addresses; DROP TABLE report_folders;"  # later stage
+                           f" DROP TABLE {TABLE}; DROP TABLE checklist_item_default_assignees; DROP TABLE checklist_items;")
     await pg.execute(name, "INSERT INTO users (email, password_hash, full_name, role, is_active, email_verified, requires_password_change, created_at)"
                            " VALUES ('u@test', 'x', 'U', 'Admin', true, true, false, now())")
     if with_catalog:
