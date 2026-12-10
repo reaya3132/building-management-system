@@ -332,6 +332,16 @@ async def get_vat_rate(user=Depends(get_current_user)):
     return VatRateOut(vat_rate=current_vat_rate())
 
 
+@router.get("/default-assignees", response_model=list[UserBrief])
+async def get_default_assignees(db: DBSessionDep, user=Depends(get_current_user)):
+    """Users to pre-select in the new-task form (COLLECTION_DEFAULT_ASSIGNEE_EMAILS).
+    A suggestion only: nothing is enforced on create, and a configured address with
+    no active user is left out."""
+    emails = settings.COLLECTION_DEFAULT_ASSIGNEE_EMAILS
+    users = await UserRepository(db).active_by_emails(emails)
+    return [_user_brief(u) for u in users]
+
+
 @router.get("/project-options", response_model=list[ProjectOption])
 async def collection_project_options(db: DBSessionDep, user=Depends(require_permission("read", COLLECTION, project_id_param=None))):
     """Projects for the picker: parents and sub-projects (via relation_project).

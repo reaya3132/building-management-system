@@ -14,6 +14,7 @@ from httpx import AsyncClient
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.config import settings
 from backend.core.security import create_access_token, hash_password
 from backend.iam.engine import PermissionsEngine
 from backend.models.audit_log import AuditLog
@@ -782,3 +783,42 @@ class TestChatAndCounters:
         co_assignee = await test_client.delete(delete_url, headers=_auth(other_member))
         assert co_assignee.status_code == 403 and co_assignee.json()["detail"] == "Access denied."
         assert (await test_client.delete(delete_url, headers=_auth(member_user))).status_code == 204
+
+
+# ── default assignees (COLLECTION_DEFAULT_ASSIGNEE_EMAILS) ───────────────────
+
+@pytest.mark.asyncio
+class TestDefaultAssignees:
+    async def test_returns_the_configured_active_users_in_configured_order(
+        self, test_client, test_db, monkeypatch, admin_user, member_user, other_member,
+    ):
+        inactive = User(email="gone@test.com", password_hash=hash_password("x"), full_name="Gone",
+                        role=UserRole.MEMBER.value, is_active=False, email_verified=True)
+        test_db.add(inactive)
+        await test_db.commit()
+        # Order follows the setting, matching ignores case, and an unknown address or an
+        # inactive user is left out instead of failing.
+        monkeypatch.setattr(settings, "COLLECTION_DEFAULT_ASSIGNEE_EMAILS", [
+            other_member.email.upper(), "nobody@test.com", inactive.email, member_user.email,
+        ])
+        response = await test_client.get(f"{API}/default-assignees", headers=_auth(member_user))
+        assert response.status_code == 200
+        assert [u["id"] for u in response.json()] == [other_member.id, member_user.id]
+        assert set(response.json()[0]) == {"id", "full_name", "avatar_url"}
+
+    async def test_empty_when_not_configured(self, test_client, monkeypatch, member_user):
+        monkeypatch.setattr(settings, "COLLECTION_DEFAULT_ASSIGNEE_EMAILS", [])
+        response = await test_client.get(f"{API}/default-assignees", headers=_auth(member_user))
+        assert response.status_code == 200 and response.json() == []
+
+    async def test_needs_a_signed_in_user(self, test_client):
+        assert (await test_client.get(f"{API}/default-assignees")).status_code in (401, 403)
+
+    async def test_create_does_not_enforce_them(
+        self, test_client, monkeypatch, admin_user, member_user, project,
+    ):
+        """They are only pre-selected in the form: a task created without them keeps
+        exactly the assignees it was sent with."""
+        monkeypatch.setattr(settings, "COLLECTION_DEFAULT_ASSIGNEE_EMAILS", [member_user.email])
+        task = await _create(test_client, admin_user, _single(project.id, [admin_user.id]))
+        assert [a["id"] for a in task["assignees"]] == [admin_user.id]

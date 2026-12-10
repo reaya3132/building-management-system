@@ -10,6 +10,7 @@ vi.mock('../../../lib/collectionApi', () => ({
   CollectionAPI: {
     vatRate: vi.fn(async () => '0.1800'),
     projectOptions: vi.fn(async () => []),
+    defaultAssignees: vi.fn(async () => []),
     create: vi.fn(),
   },
 }))

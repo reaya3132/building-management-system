@@ -271,6 +271,12 @@ export const CollectionAPI = {
     return data
   },
 
+  /** Users pre-selected as assignees in the new-task form (a suggestion, never enforced). */
+  async defaultAssignees(): Promise<CollectionUserBrief[]> {
+    const { data } = await api.get<CollectionUserBrief[]>(`${BASE}/default-assignees`)
+    return data
+  },
+
   async create(input: CollectionTaskCreateInput): Promise<CollectionTaskDetail> {
     const { data } = await api.post<CollectionTaskDetail>(`${BASE}/`, input)
     return data
