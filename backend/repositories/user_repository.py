@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models.user import User
 from backend.repositories.base import BaseRepository
@@ -12,6 +12,18 @@ class UserRepository(BaseRepository[User]):
     async def get_by_email(self, email: str) -> User | None:
         res = await self.db.execute(select(User).where(User.email == email))
         return res.scalar_one_or_none()
+
+    async def active_by_emails(self, emails: list[str]) -> list[User]:
+        """The active users with the given e-mails (case-insensitive), in the order of
+        ``emails``. An address with no active user is simply left out."""
+        wanted = [e.strip().lower() for e in emails if e and e.strip()]
+        if not wanted:
+            return []
+        res = await self.db.execute(
+            select(User).where(func.lower(User.email).in_(wanted), User.is_active.is_(True))
+        )
+        by_email = {u.email.lower(): u for u in res.scalars()}
+        return [by_email[e] for e in dict.fromkeys(wanted) if e in by_email]
 
     async def users_by_id(self, user_ids) -> dict[int, User]:
         """Users of the given ids in one query (None ids are ignored)."""

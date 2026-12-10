@@ -76,6 +76,34 @@ describe('CollectionTasks page', () => {
     expect(CollectionAPI.list).toHaveBeenCalledWith(expect.objectContaining({ month: '2026-10', archived: 'false' }), 1, 200)
   })
 
+  it('keeps closed tasks folded under the board until expanded', async () => {
+    const user = userEvent.setup()
+    vi.mocked(CollectionAPI.list).mockResolvedValueOnce({
+      items: [task, { ...task, id: 8, title: 'משימה סגורה', status: 'closed' }], total: 2, page: 1, page_size: 200,
+    } as any)
+    renderPage(['read'])
+    await screen.findByText('דמי ניהול')
+    expect(screen.queryByText('משימה סגורה')).not.toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: /נסגרה/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    // Shown as a list: a mobile card and a desktop table row (CSS picks one).
+    expect(screen.getAllByText('משימה סגורה').length).toBeGreaterThan(0)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    await user.click(toggle)
+    expect(screen.queryByText('משימה סגורה')).not.toBeInTheDocument()
+  })
+
+  it('shows the closed bar even when no task is closed', async () => {
+    const user = userEvent.setup()
+    renderPage(['read'])
+    await screen.findByText('דמי ניהול')
+    const toggle = screen.getByRole('button', { name: /נסגרה/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(screen.getByText('אין משימות סגורות')).toBeInTheDocument()
+  })
+
   it('hides "new task" without write', async () => {
     renderPage(['read'])
     await screen.findByText('דמי ניהול')

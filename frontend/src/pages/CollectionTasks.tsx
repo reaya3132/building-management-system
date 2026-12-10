@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSelector } from 'react-redux'
 import { useSearchParams } from 'react-router-dom'
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns3,
@@ -442,10 +443,19 @@ function MonthBoard({
   onOpen: (id: number) => void
   statuses: CollectionStatus[]
 }) {
+  const [closedOpen, setClosedOpen] = useState(false)
   if (items.length === 0) return <EmptyState />
-  const columns = statuses.length ? COLLECTION_STATUSES.filter((s) => statuses.includes(s)) : COLLECTION_STATUSES
+  const shown = statuses.length ? COLLECTION_STATUSES.filter((s) => statuses.includes(s)) : COLLECTION_STATUSES
+  // Closed tasks live in a collapsible section under the board, not in a column.
+  const columns = shown.filter((s) => s !== 'closed')
+  // The section is always there (even with no closed tasks) unless the filter excludes "closed".
+  const showClosed = shown.includes('closed')
+  const closedItems = showClosed ? items.filter((t) => t.status === 'closed') : []
+  // Filtering by "closed" alone asks to see them: nothing else on the board to fold under.
+  const closedExpanded = closedOpen || columns.length === 0
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div className="space-y-4">
+    <div className={cn('grid grid-cols-1 gap-4', columns.length > 1 && 'md:grid-cols-2')}>
       {columns.map((status) => {
         const columnItems = items.filter((t) => t.status === status)
         return (
@@ -466,29 +476,55 @@ function MonthBoard({
         )
       })}
     </div>
+
+    {showClosed && (
+      <section className="rounded-2xl bg-white/60 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 p-3">
+        <button
+          type="button"
+          onClick={() => setClosedOpen((o) => !o)}
+          disabled={columns.length === 0}
+          aria-expanded={closedExpanded}
+          className="flex w-full items-center gap-2 px-1 text-sm font-semibold text-gray-700 dark:text-gray-200 disabled:cursor-default"
+        >
+          <span className={cn('w-2.5 h-2.5 rounded-full', COLLECTION_STATUS_DOT.closed)} />
+          {COLLECTION_STATUS_LABELS.closed}
+          <span className="text-gray-400 font-normal">{closedItems.length}</span>
+          {columns.length > 0 && (
+            <span className="mr-auto inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400">
+              {closedExpanded ? 'הסתר' : 'הצג'}
+              <ChevronDown className={cn('w-4 h-4 transition-transform', closedExpanded && 'rotate-180')} />
+            </span>
+          )}
+        </button>
+        {closedExpanded && (
+          <div className="mt-3 space-y-3">
+            {closedItems.length === 0
+              ? <p className="text-xs text-gray-400 dark:text-gray-500 text-center py-4">אין משימות סגורות</p>
+              : <TaskRows items={closedItems} onOpen={onOpen} showStatus={false} />}
+          </div>
+        )}
+      </section>
+    )}
+    </div>
   )
 }
 
-function ListView({
+/** Tasks as a list: cards on mobile, a table on desktop. Shared by the paged list
+ * view and the folded "closed" section of the month board. */
+function TaskRows({
   items,
-  total,
-  page,
-  onPage,
   onOpen,
+  showStatus = true,
 }: {
   items: CollectionTaskListItem[]
-  total: number
-  page: number
-  onPage: (page: number) => void
   onOpen: (id: number) => void
+  showStatus?: boolean
 }) {
-  if (items.length === 0) return <EmptyState />
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   return (
-    <div className="space-y-3">
+    <>
       {/* Mobile: cards */}
       <div className="md:hidden space-y-2.5">
-        {items.map((task) => <CollectionTaskCard key={task.id} task={task} onOpen={onOpen} showStatus />)}
+        {items.map((task) => <CollectionTaskCard key={task.id} task={task} onOpen={onOpen} showStatus={showStatus} />)}
       </div>
 
       {/* Desktop: table */}
@@ -500,7 +536,7 @@ function ListView({
               <th className="text-right font-medium px-4 py-3">פרויקט</th>
               <th className="text-right font-medium px-4 py-3">סוג</th>
               <th className="text-right font-medium px-4 py-3">מוקצים</th>
-              <th className="text-right font-medium px-4 py-3">סטטוס</th>
+              {showStatus && <th className="text-right font-medium px-4 py-3">סטטוס</th>}
               <th className="text-left font-medium px-4 py-3">סכום</th>
             </tr>
           </thead>
@@ -522,13 +558,35 @@ function ListView({
                 <td className="px-4 py-3 text-gray-600 dark:text-gray-300">{projectLabel(task)}</td>
                 <td className="px-4 py-3 text-gray-600 dark:text-gray-300">{COLLECTION_TYPE_LABELS[task.collection_type]}</td>
                 <td className="px-4 py-3 text-gray-600 dark:text-gray-300 max-w-[14rem] truncate">{task.assignees.map((a) => a.full_name).join(', ')}</td>
-                <td className="px-4 py-3"><StatusChip status={task.status} /></td>
+                {showStatus && <td className="px-4 py-3"><StatusChip status={task.status} /></td>}
                 <td className="px-4 py-3 text-left font-semibold text-gray-900 dark:text-white tabular-nums whitespace-nowrap">{formatILS(task.total_amount)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+    </>
+  )
+}
+
+function ListView({
+  items,
+  total,
+  page,
+  onPage,
+  onOpen,
+}: {
+  items: CollectionTaskListItem[]
+  total: number
+  page: number
+  onPage: (page: number) => void
+  onOpen: (id: number) => void
+}) {
+  if (items.length === 0) return <EmptyState />
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  return (
+    <div className="space-y-3">
+      <TaskRows items={items} onOpen={onOpen} />
 
       {pages > 1 && (
         <div className="flex items-center justify-center gap-3 text-sm text-gray-600 dark:text-gray-300">

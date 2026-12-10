@@ -14,6 +14,8 @@ const POLL_MS = 8000
 
 interface CollectionChatProps {
   taskId: number
+  /** Called after a message was sent successfully. */
+  onMessageSent?: () => void
 }
 
 /**
@@ -21,7 +23,7 @@ interface CollectionChatProps {
  * regular tasks (/tasks/{id}/messages*) — the server applies the collection
  * read permission and the assignment rule — with its own compact UI.
  */
-export default function CollectionChat({ taskId }: CollectionChatProps) {
+export default function CollectionChat({ taskId, onMessageSent }: CollectionChatProps) {
   const me = useSelector((s: RootState) => s.auth.me)
   const isAdmin = me?.role === 'Admin'
 
@@ -102,6 +104,7 @@ export default function CollectionChat({ taskId }: CollectionChatProps) {
       })
       setMessages((prev) => [...prev, data])
       setError(null)
+      onMessageSent?.()
     } catch (err) {
       // Restore the draft so the user can retry.
       setDraft(text)
@@ -110,7 +113,7 @@ export default function CollectionChat({ taskId }: CollectionChatProps) {
     } finally {
       setSending(false)
     }
-  }, [draft, pendingFiles, sending, taskId])
+  }, [draft, pendingFiles, sending, taskId, onMessageSent])
 
   const runOnMessage = useCallback(async (messageId: number, action: () => Promise<unknown>, fallback: string) => {
     if (busyMessageId !== null) return

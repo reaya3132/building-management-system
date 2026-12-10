@@ -89,6 +89,8 @@ export interface CollectionTaskListItem {
 
 export interface CollectionTaskDetail extends CollectionTaskListItem {
   description?: string | null
+  /** The task chat has at least one message (marker on the chat tab). */
+  has_messages?: boolean
   initial_amount?: string | null
   /** `single`: VAT of the initial amount only (adjustments never carry VAT). */
   initial_vat?: CollectionVatFields | null
@@ -266,6 +268,12 @@ export const CollectionAPI = {
 
   async projectOptions(): Promise<CollectionProjectOption[]> {
     const { data } = await api.get<CollectionProjectOption[]>(`${BASE}/project-options`)
+    return data
+  },
+
+  /** Users pre-selected as assignees in the new-task form (a suggestion, never enforced). */
+  async defaultAssignees(): Promise<CollectionUserBrief[]> {
+    const { data } = await api.get<CollectionUserBrief[]>(`${BASE}/default-assignees`)
     return data
   },
 
