@@ -86,6 +86,8 @@ _GLOBAL_ROLE_POLICIES: dict[str, dict[str, set[str]]] = {
         ResourceType.BUILDING.value: _ALL_ACTIONS,
         # Checklists of every module: admins manage them fully.
         ResourceType.CHECKLISTS_REPORTS.value: _ALL_ACTIONS,
+        # Report folders (temporary global permission): admins view and manage all.
+        ResourceType.REPORT_FOLDER.value: _ALL_ACTIONS,
     },
     GlobalRole.MEMBER.value: {
         # Members get an empty permission set on every resource by default...
