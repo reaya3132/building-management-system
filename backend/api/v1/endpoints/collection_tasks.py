@@ -185,6 +185,7 @@ async def _detail(db, user, task_id: int) -> CollectionTaskDetail:
     return CollectionTaskDetail(
         **base.model_dump(),
         description=task.description,
+        has_messages=await repo.has_messages(task_id),
         initial_amount=details.initial_amount,
         initial_vat=_initial_vat(details) if single and details.initial_amount is not None else None,
         total_net_amount=ledger_vat.net if ledger_vat else None,
@@ -329,6 +330,16 @@ async def get_vat_rate(user=Depends(get_current_user)):
     """The VAT rate in force now (VAT_RATE), for form previews only — the server
     freezes the rate itself whenever an amount is saved."""
     return VatRateOut(vat_rate=current_vat_rate())
+
+
+@router.get("/default-assignees", response_model=list[UserBrief])
+async def get_default_assignees(db: DBSessionDep, user=Depends(get_current_user)):
+    """Users to pre-select in the new-task form (COLLECTION_DEFAULT_ASSIGNEE_EMAILS).
+    A suggestion only: nothing is enforced on create, and a configured address with
+    no active user is left out."""
+    emails = settings.COLLECTION_DEFAULT_ASSIGNEE_EMAILS
+    users = await UserRepository(db).active_by_emails(emails)
+    return [_user_brief(u) for u in users]
 
 
 @router.get("/project-options", response_model=list[ProjectOption])

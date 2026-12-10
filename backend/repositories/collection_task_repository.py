@@ -141,6 +141,12 @@ class CollectionTaskRepository:
         )).scalar_one_or_none()
         return _money(value)
 
+    async def has_messages(self, task_id: int) -> bool:
+        """Whether the task's chat holds at least one message (drives the chat-tab marker)."""
+        return bool((await self.db.execute(
+            select(select(TaskMessage.id).where(TaskMessage.task_id == task_id).exists())
+        )).scalar())
+
     async def get_adjustment(self, task_id: int, adjustment_id: int) -> CollectionAmountAdjustment | None:
         result = await self.db.execute(
             select(CollectionAmountAdjustment).where(

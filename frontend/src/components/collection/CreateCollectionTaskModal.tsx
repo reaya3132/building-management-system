@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSelector } from 'react-redux'
 import { Plus, Trash2, Wallet } from 'lucide-react'
 import type { RootState } from '../../store'
@@ -74,6 +74,12 @@ export default function CreateCollectionTaskModal({ isOpen, onClose, defaultMont
   const [projectId, setProjectId] = useState<number | null>(null)
   const [month, setMonth] = useState(defaultMonth)
   const [assigneeIds, setAssigneeIds] = useState<number[]>([])
+  // True once the user changed the assignees by hand.
+  const assigneesEdited = useRef(false)
+  const changeAssignees = (ids: number[]) => {
+    assigneesEdited.current = true
+    setAssigneeIds(ids)
+  }
   const [initialAmount, setInitialAmount] = useState('')
   const [initialVatIncluded, setInitialVatIncluded] = useState(true)
   const [items, setItems] = useState<ItemDraft[]>([newItem()])
@@ -91,10 +97,26 @@ export default function CreateCollectionTaskModal({ isOpen, onClose, defaultMont
     setProjectId(null)
     setMonth(defaultMonth)
     setAssigneeIds(me?.id ? [me.id] : [])
+    assigneesEdited.current = false
     setInitialAmount('')
     setInitialVatIncluded(true)
     setItems([newItem()])
     setError(null)
+  }, [isOpen, defaultMonth, me?.id])
+
+  // The configured default assignees are added next to the current user. They are a
+  // suggestion only: removable like any other, and skipped once the user has edited
+  // the assignees (so a late answer never overrides their choice).
+  useEffect(() => {
+    if (!isOpen) return
+    let cancelled = false
+    CollectionAPI.defaultAssignees()
+      .then((defaults) => {
+        if (cancelled || assigneesEdited.current) return
+        setAssigneeIds((prev) => [...prev, ...defaults.map((u) => u.id).filter((id) => !prev.includes(id))])
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
   }, [isOpen, defaultMonth, me?.id])
 
   useEffect(() => {
@@ -191,7 +213,7 @@ export default function CreateCollectionTaskModal({ isOpen, onClose, defaultMont
         </Field>
       </div>
 
-      <AssigneePicker users={users} selectedIds={assigneeIds} onChange={setAssigneeIds} />
+      <AssigneePicker users={users} selectedIds={assigneeIds} onChange={changeAssignees} />
 
       <div>
         <span className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1.5">סוג גבייה</span>

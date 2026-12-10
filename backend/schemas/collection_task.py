@@ -265,6 +265,8 @@ class CollectionTaskListItem(BaseModel):
 
 class CollectionTaskDetail(CollectionTaskListItem):
     description: str | None = None
+    # True once the task chat has any message (marker on the chat tab).
+    has_messages: bool = False
     initial_amount: Decimal | None = None
     # ``single``: VAT of the initial amount (each adjustment carries its own).
     initial_vat: VatFields | None = None

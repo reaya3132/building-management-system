@@ -294,6 +294,10 @@ function CollectionTaskDetailBody({ state, embedded }: { state: CollectionTaskDe
     task, loading, error, setError, tab, setTab, busy, historyKey, refresh, apply, can, lockReason,
     canWriteFiles, canUpdateFiles,
   } = state
+  // A message sent from this view marks the chat tab right away (the server flag
+  // only arrives on the next load).
+  const [sentChatFor, setSentChatFor] = useState<number | null>(null)
+  const chatHasMessages = !!task && (task.has_messages === true || sentChatFor === task.id)
   return (
     <>
       <ErrorBanner message={error} />
@@ -317,7 +321,18 @@ function CollectionTaskDetailBody({ state, embedded }: { state: CollectionTaskDe
                     : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
                 )}
               >
-                <Icon className="w-4 h-4" />
+                {id === 'chat' && chatHasMessages ? (
+                  <span
+                    role="status"
+                    aria-label="יש הודעות בצ׳אט"
+                    title="יש הודעות בצ׳אט"
+                    className="inline-flex items-center justify-center rounded-full p-1 -m-1 bg-sky-100 text-sky-700 dark:bg-sky-900/50 dark:text-sky-300"
+                  >
+                    <Icon className="w-4 h-4" />
+                  </span>
+                ) : (
+                  <Icon className="w-4 h-4" />
+                )}
                 {label}
                 {id === 'files' && task.attachments.length > 0 && <span className="text-xs opacity-80">({task.attachments.length})</span>}
               </button>
@@ -331,8 +346,8 @@ function CollectionTaskDetailBody({ state, embedded }: { state: CollectionTaskDe
             <CollectionAmountsPanel task={task} canChange={can.canChangeAmounts} lockReason={lockReason} onChanged={refresh} />
           )}
           {tab === 'chat' && (embedded
-            ? <div data-refresh-ignore><CollectionChat taskId={task.id} /></div>
-            : <CollectionChat taskId={task.id} />)}
+            ? <div data-refresh-ignore><CollectionChat taskId={task.id} onMessageSent={() => setSentChatFor(task.id)} /></div>
+            : <CollectionChat taskId={task.id} onMessageSent={() => setSentChatFor(task.id)} />)}
           {tab === 'files' && (
             <FilesTab
               task={task}
@@ -423,7 +438,7 @@ function DetailsTab({ task, can, busy, apply, onChanged, allowExport = true }: D
       {task.description && (
         <div>
           <span className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">תיאור</span>
-          <p className="text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap break-words">{task.description}</p>
+          <p className="text-sm text-red-600 dark:text-red-400 whitespace-pre-wrap break-words">{task.description}</p>
         </div>
       )}
 

@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
@@ -53,6 +54,27 @@ def parse_vat_rate(raw: str | None) -> Decimal:
     return value.quantize(Decimal("0.0001"))
 
 
+def parse_email_list(raw: str | None) -> list[str]:
+    """A comma-separated list of e-mail addresses (e.g. COLLECTION_DEFAULT_ASSIGNEE_EMAILS).
+
+    Optional: unset or empty is an empty list. Addresses are trimmed and lower-cased,
+    duplicates dropped (first occurrence wins, so the configured order is kept) and
+    anything that is not an address is ignored with a warning — a typo here must not
+    stop the server from starting.
+    """
+    emails: list[str] = []
+    for part in (raw or "").split(","):
+        email = part.strip().lower()
+        if not email:
+            continue
+        if "@" not in email:
+            logging.getLogger(__name__).warning("Ignoring %r: not an e-mail address", part.strip())
+            continue
+        if email not in emails:
+            emails.append(email)
+    return emails
+
+
 def parse_notification_center_start(raw: str | None) -> datetime | None:
     """NOTIFICATION_CENTER_START: the fixed, global moment the notification center
     starts from (notifications created before it are not shown there; they stay in
@@ -96,6 +118,10 @@ class Settings(BaseModel):
     # The current VAT rate (see parse_vat_rate). Unset or invalid fails here, at startup.
     VAT_RATE: Decimal = Field(default_factory=lambda: parse_vat_rate(os.getenv("VAT_RATE")))
 
+    # Users pre-selected as assignees in the new-collection-task form (see parse_email_list).
+    # Optional; they are a suggestion only — the form lets the user remove them.
+    COLLECTION_DEFAULT_ASSIGNEE_EMAILS: list[str] = Field(
+        default_factory=lambda: parse_email_list(os.getenv("COLLECTION_DEFAULT_ASSIGNEE_EMAILS")))
     @property
     def requires_notification_center_start(self) -> bool:
         """Production (ENVIRONMENT=production) or any Render service (Render sets
