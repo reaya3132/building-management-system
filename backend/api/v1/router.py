@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from backend.api.v1.endpoints import transactions, auth, reports, suppliers, users, projects, financial_aggregation, \
     admin_invites, email_verification, recurring_transactions, oauth, member_invites, budgets, audit_logs, categories, \
     unforeseen_transactions, quote_structure, quote_projects, tasks, quote_subjects, outlook, group_transaction_drafts, \
-    notifications, building_reception, assistant, collection_tasks, project_notes, legal, project_buildings, report_catalog, report_folders
+    notifications, building_reception, assistant, collection_tasks, project_notes, legal, project_buildings, report_catalog, report_folders, periodic_reports
 
 api_router = APIRouter()
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
@@ -14,6 +14,7 @@ api_router.include_router(project_notes.router, prefix="/projects", tags=["proje
 api_router.include_router(project_buildings.router, prefix="/projects", tags=["project-buildings"])
 api_router.include_router(report_folders.router, prefix="/projects", tags=["report-folders"])
 api_router.include_router(report_folders.module_router, prefix="/report-folders", tags=["report-folders"])
+api_router.include_router(periodic_reports.router, prefix="/projects", tags=["periodic-reports"])
 api_router.include_router(transactions.router, prefix="/transactions", tags=["transactions"])
 api_router.include_router(recurring_transactions.router, prefix="/recurring-transactions", tags=["recurring-transactions"])
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"])

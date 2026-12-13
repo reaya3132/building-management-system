@@ -16,8 +16,8 @@ Temporary access (decided 2026-12-10, until the permissions phase):
 - the project's manager (``projects.manager_id``) views and manages the folders of
   their own project without a grant;
 - the parent-project choices are open to every signed-in user (id and name only).
-The checks live ONLY in the "Access" section below, so the permissions phase replaces
-them in one place.
+The checks are shared with the reports and live ONLY in
+backend/services/report_access.py, the one place the permissions phase replaces.
 
 There is deliberately no DELETE: folders are archived and restored.
 """
@@ -25,12 +25,9 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from backend.core.deps import DBSessionDep, get_current_user
-from backend.iam.engine import PermissionsEngine
-from backend.iam.enums import Action, ResourceType
-from backend.models.project import Project
 from backend.models.report_folder import ReportFolder
 from backend.schemas.report_folder import (
     FolderBuilding,
@@ -43,49 +40,21 @@ from backend.schemas.report_folder import (
     ReportFolderProject,
     ReportFolderUpdate,
 )
+from backend.services.report_access import require_manage, require_view
 from backend.services.report_folder_service import ReportFolderService
 
 router = APIRouter()           # mounted at /projects
 module_router = APIRouter()    # mounted at /report-folders
 
-# ── Access (temporary; the only place to change in the permissions phase) ───────
-
-
-async def _has_global(db, user, action: str) -> bool:
-    return await PermissionsEngine(db).has_permission(
-        user_id=user.id, action=action, resource_type=ResourceType.REPORT_FOLDER.value,
-        resource_id=None, project_id=None)
-
-
-def _is_project_manager(user, project: Project) -> bool:
-    return project.manager_id is not None and project.manager_id == user.id
-
-
-def _forbidden(what: str) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                         detail={"code": "forbidden", "message": f"No permission to {what} report folders"})
+# ── Access: shared with the reports (backend/services/report_access.py) ────────
 
 
 async def _require_view(service: ReportFolderService, user, project_id: int) -> None:
-    """404 when the project does not exist; 403 unless the user has the global
-    report_folder read or update, or is the project's manager."""
-    project = await service.get_project(project_id)
-    if _is_project_manager(user, project):
-        return
-    if await _has_global(service.db, user, Action.READ.value) or await _has_global(service.db, user,
-                                                                                    Action.UPDATE.value):
-        return
-    raise _forbidden("view")
+    await require_view(service.db, user, project_id)
 
 
 async def _require_manage(service: ReportFolderService, user, project_id: int) -> None:
-    """404 when the project does not exist; 403 unless the user has the global
-    report_folder update or is the project's manager; then 422 when the project is not
-    a parent project."""
-    project = await service.get_project(project_id)
-    if not (_is_project_manager(user, project) or await _has_global(service.db, user, Action.UPDATE.value)):
-        raise _forbidden("manage")
-    service.ensure_parent(project, for_write=True)
+    await require_manage(service.db, user, project_id)
 
 
 # ── Serialization ─────────────────────────────────────────────────────────────

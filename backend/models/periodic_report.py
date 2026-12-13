@@ -7,8 +7,8 @@ tables and the rules the database itself keeps.
 
 - A report belongs to one folder for life, has a report type from the catalog
   (``report_kind`` + composite FK: the DB refuses a type that is not a report type)
-  and one building or none (``address_building_id``). It may be created with a
-  building or without one and get one later.
+  and one building or none (``address_building_id``): none only in a folder without
+  buildings. The building is chosen when the report is created and never changes.
 - Duplicates, archived rows included: at most one report of a type WITHOUT a
   building per folder, and a building at most once per report type in a folder
   (two partial unique indexes).

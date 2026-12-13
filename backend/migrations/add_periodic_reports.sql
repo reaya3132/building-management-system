@@ -12,8 +12,8 @@
 --   * the report type is a report type (report_kind fixed + composite FK);
 --   * duplicates, archived rows included: one report of a type WITHOUT a building per
 --     folder, and a building at most once per report type in a folder (two partial
---     unique indexes) - a report may be created with or without a building and get
---     one later;
+--     unique indexes); a report without a building exists only in a folder without
+--     buildings, and the building never changes after creation (both by the service);
 --   * lifecycle preparation / active / inactive; active has a periodicity, inactive
 --     none; activation fields set exactly when the report left preparation;
 --   * periodicity = value 1-30 + unit day / week / month, both or neither, on reports

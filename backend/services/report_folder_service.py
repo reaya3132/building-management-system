@@ -21,7 +21,8 @@ service applies the folder rules:
   rename or building change a duplicate is refused. The check runs under a lock on
   the project row, so two requests cannot create duplicates concurrently;
 - an archived folder can be viewed but not edited until it is restored;
-- folders are archived and restored, never deleted;
+- folders are archived and restored, never deleted; archiving a folder archives its
+  reports (archive_source=folder) and restoring it restores only those;
 - every change is written to ``audit_logs`` (entity='report_folder').
 
 Every operation runs in the request's transaction: the session commits at the end
@@ -194,6 +195,7 @@ class ReportFolderService:
             duplicate.archived_at = None
             duplicate.archived_by_user_id = None
             await self.db.flush()
+            await self._reports().restore_with_folder(duplicate.id)
             await self._log(duplicate.id, FolderEvent.RESTORED_EXISTING,
                             {"archived_at": before.isoformat() if before else None,
                              "requested_folder_type_item_id": folder_type.id})
@@ -261,7 +263,8 @@ class ReportFolderService:
         folder.archived_at = _now()
         folder.archived_by_user_id = self.user.id
         await self.db.flush()
-        await self._log(folder.id, FolderEvent.ARCHIVED, {})
+        reports = await self._reports().archive_with_folder(folder.id)
+        await self._log(folder.id, FolderEvent.ARCHIVED, {"report_ids": reports})
         return folder
 
     async def restore(self, project_id: int, folder_id: int) -> ReportFolder:
@@ -274,10 +277,17 @@ class ReportFolderService:
         folder.archived_at = None
         folder.archived_by_user_id = None
         await self.db.flush()
-        await self._log(folder.id, FolderEvent.RESTORED, {"archived_at": before.isoformat()})
+        reports = await self._reports().restore_with_folder(folder.id)
+        await self._log(folder.id, FolderEvent.RESTORED, {"archived_at": before.isoformat(), "report_ids": reports})
         return folder
 
     # ── helpers ──────────────────────────────────────────────────────────────
+
+    def _reports(self):
+        """The folder's reports follow its archive and restore (only the reports archived
+        together with the folder come back with it)."""
+        from backend.services.periodic_report_service import PeriodicReportService  # avoids a circular import
+        return PeriodicReportService(self.db, self.user)
 
     @staticmethod
     def _clean_name(name: str | None) -> str:
