@@ -211,6 +211,17 @@ class TestReportDefaults:
                                           json={"checklist_type": "report_type", "name": "x", "default_reminder_days": 0})
         assert response.status_code == 422
 
+    async def test_reminder_days_limited_to_180(self, test_client, admin_user):
+        url, h = f"{BASE}/items", _auth(admin_user)
+        response = await test_client.post(url, headers=h, json={"checklist_type": "report_type", "name": "x",
+                                                                "default_reminder_days": 181})
+        assert response.status_code == 422
+        item = await _create(test_client, admin_user, checklist_type="report_type", name="y",
+                             default_reminder_days=180)
+        assert item["default_reminder_days"] == 180
+        response = await test_client.patch(f"{url}/{item['id']}", headers=h, json={"default_reminder_days": 181})
+        assert response.status_code == 422
+
     async def test_inactive_user_refused(self, test_client, test_db, admin_user):
         gone = await _user(test_db, "gone@test.com", active=False)
         response = await test_client.post(f"{BASE}/items", headers=_auth(admin_user),

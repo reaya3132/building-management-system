@@ -28,6 +28,7 @@ from backend.models.collection_task import CollectionTaskDetails, CollectionAmou
 from backend.models.project_note import ProjectNote
 from backend.models.checklist_item import ChecklistFolderTypeReportType, ChecklistItem, ChecklistItemDefaultAssignee
 from backend.models.report_folder import ReportFolder, ReportFolderAddress
+from backend.models.periodic_report import PeriodicReport, PeriodicReportAssignee, ReportCycle, ReportCycleAssignee
 from backend.models.contact import Contact
 from backend.models.legal_proceeding import (
     LegalProceeding,
@@ -95,6 +96,10 @@ __all__ = [
     "ChecklistFolderTypeReportType",
     "ReportFolder",
     "ReportFolderAddress",
+    "PeriodicReport",
+    "PeriodicReportAssignee",
+    "ReportCycle",
+    "ReportCycleAssignee",
     "Contact",
     "LegalProceeding",
     "LegalProceedingStage",

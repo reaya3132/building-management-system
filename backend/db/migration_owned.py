@@ -42,6 +42,10 @@ MIGRATION_OWNED: tuple[OwnedMigration, ...] = (
                    (("checklist_items", "uq_checklist_items_id_type"),)),
     OwnedMigration("add_report_folders",
                    ("report_folders", "report_folder_addresses")),
+    OwnedMigration("checklist_reminder_days_limit", (),
+                   (("checklist_items", "ck_checklist_items_reminder_days_range"),)),
+    OwnedMigration("add_periodic_reports",
+                   ("periodic_reports", "periodic_report_assignees", "report_cycles", "report_cycle_assignees")),
 )
 
 MIGRATION_OWNED_TABLES: frozenset[str] = frozenset(t for m in MIGRATION_OWNED for t in m.tables)

@@ -24,7 +24,8 @@ from backend.tests.postgres.pg_utils import MIGRATIONS
 
 pytestmark = pytest.mark.asyncio
 
-_DROP_OWNED = ("DROP TABLE report_folder_addresses; DROP TABLE report_folders;"
+_DROP_OWNED = ("DROP TABLE report_cycle_assignees; DROP TABLE report_cycles; DROP TABLE periodic_report_assignees; DROP TABLE periodic_reports;"
+               " DROP TABLE report_folder_addresses; DROP TABLE report_folders;"
                " DROP TABLE checklist_folder_type_report_types;"
                " DROP TABLE checklist_item_default_assignees; DROP TABLE checklist_items;")
 

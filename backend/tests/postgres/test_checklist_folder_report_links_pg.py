@@ -51,7 +51,8 @@ async def _catalog_only(name: str, *, with_catalog: bool = True) -> str:
     """Today's schema (stage 1 applied by its migration), without this stage."""
     await pg.create_db(name)
     await pg.create_all(name, include_legal=True)
-    await pg.execute(name, "DROP TABLE report_folder_addresses; DROP TABLE report_folders;"  # later stage
+    await pg.execute(name, "DROP TABLE report_cycle_assignees; DROP TABLE report_cycles; DROP TABLE periodic_report_assignees; DROP TABLE periodic_reports;"  # later stages
+                           " DROP TABLE report_folder_addresses; DROP TABLE report_folders;"
                            f" DROP TABLE {TABLE}; DROP TABLE checklist_item_default_assignees; DROP TABLE checklist_items;")
     await pg.execute(name, "INSERT INTO users (email, password_hash, full_name, role, is_active, email_verified, requires_password_change, created_at)"
                            " VALUES ('u@test', 'x', 'U', 'Admin', true, true, false, now())")
@@ -102,6 +103,7 @@ async def _link(db: str, folder: int, report: int, u: int) -> None:
 async def test_migration_matches_models_and_is_marked(dbs):
     migrated = await dbs("migrated")
     await _ok(migrated, MIGRATION)
+    await _ok(migrated, MIGRATIONS / "checklist_reminder_days_limit.sql")  # the models hold its constraint
     assert await pg.query(migrated, f"SELECT obj_description('public.{TABLE}'::regclass, 'pg_class')") == MARKER
 
     modelled = pg.DB_PREFIX + "cflinks_modelled"

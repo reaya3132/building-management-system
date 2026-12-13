@@ -29,7 +29,8 @@ ROLLBACK = MIGRATIONS / "rollback_add_report_folders.sql"
 VERIFY = MIGRATIONS / "verify_add_report_folders.sql"
 TABLES = ("report_folders", "report_folder_addresses")
 MARKER = "owner:add_report_folders"
-DROP_OWNED = ("DROP TABLE report_folder_addresses; DROP TABLE report_folders;"
+DROP_OWNED = ("DROP TABLE report_cycle_assignees; DROP TABLE report_cycles; DROP TABLE periodic_report_assignees; DROP TABLE periodic_reports;"
+              " DROP TABLE report_folder_addresses; DROP TABLE report_folders;"
               " DROP TABLE checklist_folder_type_report_types;"
               " DROP TABLE checklist_item_default_assignees; DROP TABLE checklist_items;")
 
