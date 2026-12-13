@@ -92,6 +92,16 @@ async def list_report_folders(project_id: int, db: DBSessionDep, user=Depends(ge
     return await _out(service, await service.list_folders(project_id, archived=archived))
 
 
+@router.get("/{project_id}/report-folders/buildings", response_model=list[FolderBuilding])
+async def folder_building_options(project_id: int, db: DBSessionDep, user=Depends(get_current_user)):
+    """The project's buildings to choose in the folder form: id and name only, by name.
+    For users who may edit folders and reports in the project; the building permission is
+    not needed."""
+    service = ReportFolderService(db, user)
+    await _require_manage(service, user, project_id)
+    return [FolderBuilding(id=b.id, name=b.name) for b in await service.project_buildings(project_id)]
+
+
 @router.get("/{project_id}/report-folders/folder-types", response_model=list[FolderTypeOption])
 async def folder_type_options(project_id: int, db: DBSessionDep, user=Depends(get_current_user)):
     """Active folder types to choose on create; the client prefills the name with the type's name."""

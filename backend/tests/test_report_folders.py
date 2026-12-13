@@ -536,3 +536,44 @@ class TestProjectChoices:
 
     async def test_unauthenticated(self, test_client, env):
         assert (await test_client.get(self.URL)).status_code == 401
+
+
+class TestProjectManagerRole:
+    """A project manager is anyone the IAM sees as ProjectManager: manager_id or an explicit role."""
+
+    async def test_explicit_project_manager_role_manages_that_project_only(self, test_client, test_db, env):
+        lead = await _user(test_db, "lead@test.com")
+        engine = PermissionsEngine(test_db)
+        await engine.grant_project_role(lead.id, env.project.id, "ProjectManager")
+        await test_db.commit()
+        folder = await _created(test_client, lead, env.url, folder_type_item_id=env.ft.id)
+        assert (await test_client.get(env.url, headers=_auth(lead))).status_code == 200
+        assert (await test_client.get(_base(env.other.id), headers=_auth(lead))).status_code == 403
+        await engine.revoke_project_role(lead.id, env.project.id, "ProjectManager")
+        await test_db.commit()
+        response = await test_client.put(f"{env.url}/{folder['id']}", headers=_auth(lead), json={"name": "x"})
+        assert response.status_code == 403
+
+    async def test_other_project_roles_do_not_manage(self, test_client, test_db, env):
+        member = await _user(test_db, "contributor@test.com")
+        await PermissionsEngine(test_db).grant_project_role(member.id, env.project.id, "ProjectContributor")
+        await test_db.commit()
+        assert (await test_client.get(env.url, headers=_auth(member))).status_code == 403
+
+
+class TestBuildingChoices:
+    async def test_editors_see_the_project_buildings_by_name(self, test_client, test_db, env):
+        url = f"{env.url}/buildings"
+        for user in (env.admin, env.pm):
+            response = await test_client.get(url, headers=_auth(user))
+            assert response.status_code == 200
+            assert response.json() == [{"id": env.b2.id, "name": "בניין א"}, {"id": env.b1.id, "name": "בניין ב"}]
+        editor = await _user(test_db, "editor.buildings@test.com")
+        await PermissionsEngine(test_db).grant_resource_permission(editor.id, "report_folder", "*", "update")
+        await test_db.commit()
+        assert (await test_client.get(url, headers=_auth(editor))).status_code == 200
+
+    async def test_viewers_and_others_cannot(self, test_client, env):
+        for user in (env.viewer, env.outsider):
+            assert (await test_client.get(f"{env.url}/buildings", headers=_auth(user))).status_code == 403
+        assert (await test_client.get(f"{_base(env.other.id)}/buildings", headers=_auth(env.pm))).status_code == 403

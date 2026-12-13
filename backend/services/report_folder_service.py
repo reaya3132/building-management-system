@@ -128,6 +128,12 @@ class ReportFolderService:
             stmt = stmt.where(Project.is_active.is_(True))
         return list((await self.db.execute(stmt.order_by(Project.name, Project.id))).all())
 
+    async def project_buildings(self, project_id: int) -> list[Building]:
+        """The project's buildings by name (choices in the folder form)."""
+        rows = await self.db.execute(select(Building).where(Building.project_id == project_id)
+                                     .order_by(Building.name, Building.id))
+        return list(rows.scalars())
+
     async def folder_types(self) -> list[ChecklistItem]:
         """Active folder types, in catalog order (the choices on create)."""
         rows = await self.db.execute(

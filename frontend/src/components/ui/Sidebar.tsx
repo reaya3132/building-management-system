@@ -31,8 +31,9 @@ import { useInventorySettings } from '../../contexts/InventorySettingsContext'
 import { cn } from '../../lib/utils'
 import { useSelector } from 'react-redux'
 import type { RootState } from '../../store'
-import type { Permission } from '../../store/slices/permissionsSlice'
+import { NO_PROJECT_ROLES, type Permission, type ProjectRoleAssignment } from '../../store/slices/permissionsSlice'
 import { CHECKLIST_RESOURCES } from '../../lib/reportCatalogApi'
+import { PROJECT_MANAGER_ROLE, REPORTS_RESOURCE } from '../../lib/periodicReportsApi'
 import { Logo } from './Logo'
 
 interface NavigationItem {
@@ -41,8 +42,9 @@ interface NavigationItem {
   icon: React.ComponentType<{ className?: string }>
   description: string
   adminOnly?: boolean
-  /** Shown when the user has any permission on the resource (or on any of the list). */
-  permission?: { resource: string | string[] }
+  /** Shown when the user has any permission on the resource (or on any of the list),
+   *  or holds the project role (e.g. ProjectManager) in at least one project. */
+  permission?: { resource: string | string[]; projectRole?: string }
   settingsHref?: string
   onSettingsClick?: () => void
 }
@@ -79,7 +81,7 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
     name: 'ייצוא נתונים',
     href: '/reports',
     icon: BarChart3,
-    description: 'דוחות פיננסיים ומעקב',
+    description: 'ייצוא נתונים פיננסיים',
     permission: { resource: 'report' }
   },
   {
@@ -110,6 +112,13 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
     icon: Scale,
     description: 'ניהול הליכים משפטיים',
     permission: { resource: 'legal_proceeding' }
+  },
+  {
+    name: 'דוחות',
+    href: '/periodic-reports',
+    icon: FileText,
+    description: 'דוחות תקופתיים לפי פרויקט ותיקייה',
+    permission: { resource: REPORTS_RESOURCE, projectRole: PROJECT_MANAGER_ROLE }
   },
   {
     name: 'צ׳קליסטים',
@@ -163,7 +172,8 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
 function filterNavigationItems(
   items: NavigationItem[],
   userRole: string | undefined,
-  permissions: Permission[]
+  permissions: Permission[],
+  projectRoles: ProjectRoleAssignment[] = []
 ): NavigationItem[] {
   const isAdmin = userRole === 'Admin'
 
@@ -173,7 +183,9 @@ function filterNavigationItems(
     if (isAdmin) return true
 
     const resources = ([] as string[]).concat(item.permission.resource)
+    const role = item.permission.projectRole
     return permissions.some(p => resources.includes(p.resource_type))
+      || (role !== undefined && projectRoles.some(r => r.role === role))
   })
 }
 
@@ -196,8 +208,9 @@ export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
   const me = useSelector((state: RootState) => state.auth.me)
   const notificationUnread = useNotificationUnread()
   const permissions = useSelector((state: RootState) => state.permissions.permissions)
+  const projectRoles = useSelector((state: RootState) => state.permissions.projectRoles ?? NO_PROJECT_ROLES)
   const { open: openInventorySettings } = useInventorySettings()
-  const navigationItems = filterNavigationItems(ALL_NAVIGATION_ITEMS, me?.role, permissions)
+  const navigationItems = filterNavigationItems(ALL_NAVIGATION_ITEMS, me?.role, permissions, projectRoles)
     .map(item => item.href === '/inventory' ? { ...item, onSettingsClick: openInventorySettings } : item)
 
 
@@ -396,8 +409,9 @@ export function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
   const me = useSelector((state: RootState) => state.auth.me)
   const notificationUnread = useNotificationUnread()
   const permissions = useSelector((state: RootState) => state.permissions.permissions)
+  const projectRoles = useSelector((state: RootState) => state.permissions.projectRoles ?? NO_PROJECT_ROLES)
   const { open: openInventorySettings } = useInventorySettings()
-  const navigationItems = filterNavigationItems(ALL_NAVIGATION_ITEMS, me?.role, permissions)
+  const navigationItems = filterNavigationItems(ALL_NAVIGATION_ITEMS, me?.role, permissions, projectRoles)
     .map(item => item.href === '/inventory' ? { ...item, onSettingsClick: openInventorySettings } : item)
 
   return (
