@@ -24,7 +24,9 @@ from backend.tests.postgres.pg_utils import MIGRATIONS
 
 pytestmark = pytest.mark.asyncio
 
-_DROP_OWNED = ("DROP TABLE checklist_folder_type_report_types;"
+_DROP_OWNED = ("DROP TABLE report_cycle_assignees; DROP TABLE report_cycles; DROP TABLE periodic_report_assignees; DROP TABLE periodic_reports;"
+               " DROP TABLE report_folder_addresses; DROP TABLE report_folders;"
+               " DROP TABLE checklist_folder_type_report_types;"
                " DROP TABLE checklist_item_default_assignees; DROP TABLE checklist_items;")
 
 
@@ -108,3 +110,14 @@ async def test_unmarked_owned_table_is_reported(db):
     problems = await _owned_problems(db)
     assert any("checklist_items: not created by" in p for p in problems)
     assert any("uq_checklist_items_id_type: not created by" in p for p in problems)
+
+
+async def test_existing_database_with_checklist_stages_names_report_folders(db):
+    await pg.create_all(db, include_legal=True)
+    await pg.execute(db, _DROP_OWNED)
+    for name in ("add_report_checklist_catalog", "add_checklist_folder_report_links"):
+        assert (await pg.run_sql_file(db, MIGRATIONS / f"{name}.sql")).ok
+    with pytest.raises(SchemaMismatchError, match="add_report_folders.sql"):
+        await _startup(db)
+    assert not await _exists(db, "report_folders")
+    assert not await _exists(db, "report_folder_addresses")

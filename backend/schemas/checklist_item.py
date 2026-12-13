@@ -6,6 +6,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_serializer, model_validator
 
+from backend.models.checklist_item import REMINDER_DAYS_MAX, REMINDER_DAYS_MIN
 from backend.schemas.task import to_utc_z
 
 DESCRIPTION_MAX_LENGTH = 5_000
@@ -28,7 +29,7 @@ ItemName = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_lengt
 ItemDescription = Annotated[
     Annotated[str, Field(max_length=DESCRIPTION_MAX_LENGTH)] | None, BeforeValidator(_blank_to_none),
 ]
-ReminderDays = Annotated[int, Field(gt=0, le=3650)]
+ReminderDays = Annotated[int, Field(ge=REMINDER_DAYS_MIN, le=REMINDER_DAYS_MAX)]
 AssigneeIds = Annotated[list[int], Field(max_length=MAX_DEFAULT_ASSIGNEES)]
 LinkIds = Annotated[list[int], Field(max_length=MAX_LINKS)]
 

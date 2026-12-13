@@ -117,6 +117,11 @@ class ChecklistEvent:
 NAME_NORM_SQL = r"lower(btrim(regexp_replace(name, '\s+', ' ', 'g')))"
 
 
+# Reminder days, in the catalog and in reports (decided 2026-12-10): 1-180, also in the DB.
+REMINDER_DAYS_MIN = 1
+REMINDER_DAYS_MAX = 180
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -127,8 +132,8 @@ class ChecklistItem(Base):
         CheckConstraint("trim(name) <> ''", name="ck_checklist_items_name_not_blank"),
         CheckConstraint("trim(checklist_type) <> ''", name="ck_checklist_items_type_not_blank"),
         CheckConstraint(
-            "default_reminder_days IS NULL OR default_reminder_days > 0",
-            name="ck_checklist_items_reminder_days_positive",
+            "default_reminder_days IS NULL OR default_reminder_days BETWEEN 1 AND 180",
+            name="ck_checklist_items_reminder_days_range",  # checklist_reminder_days_limit.sql
         ),
         CheckConstraint(
             "checklist_type = 'report_type' "

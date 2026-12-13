@@ -83,6 +83,13 @@ class ResourceType(str, Enum):
     # resource_id "*"; absent from every project-role policy.
     # READ = view the module's checklists, UPDATE = manage them.
     CHECKLISTS_REPORTS = "checklists_reports"
+    # Report folders - TEMPORARY global permission until the permissions phase
+    # (decided 2026-12-10). Per-user grant with resource_id "*", or global role
+    # (Admin, SuperAdmin); absent from every project-role policy. READ = view every
+    # folder of every parent project; UPDATE = create, edit, archive, restore them.
+    # The project manager (projects.manager_id) also views and manages the folders of
+    # their own project without a grant (checked in the report_folders routes).
+    REPORT_FOLDER = "report_folder"
 
 
 class GlobalRole(str, Enum):

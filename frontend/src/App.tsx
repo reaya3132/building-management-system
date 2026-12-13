@@ -37,6 +37,7 @@ const BuildingReceptionDesk = React.lazy(() => import('./pages/BuildingReception
 const CollectionTasks = React.lazy(() => import('./pages/CollectionTasks'))
 const LegalProceedings = React.lazy(() => import('./pages/LegalProceedings'))
 const ReportCatalog = React.lazy(() => import('./pages/ReportCatalog'))
+const PeriodicReports = React.lazy(() => import('./pages/PeriodicReports'))
 const LegalProceedingPage = React.lazy(() => import('./pages/LegalProceedingPage'))
 const TaskCalendar = React.lazy(() => import('./pages/TaskCalendar'))
 const UserPermissions = React.lazy(() => import('./pages/UserPermissions'))
@@ -54,6 +55,7 @@ const ConfirmTransferPage = React.lazy(() => import('./pages/inventory/ConfirmTr
 import { logout, fetchMe } from './store/slices/authSlice'
 import { fetchUserPermissions, clearPermissions, selectHasAnyAccess } from './store/slices/permissionsSlice'
 import { CHECKLIST_RESOURCES } from './lib/reportCatalogApi'
+import { useReportsAccess } from './lib/periodicReportsApi'
 import { Sidebar, MobileSidebar } from './components/ui/Sidebar'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { InventorySettingsProvider, useInventorySettings } from './contexts/InventorySettingsContext'
@@ -110,6 +112,15 @@ function RequirePermission({ resource, children }: { resource: string | string[]
   const permissionsLoaded = useSelector((s: RootState) => s.permissions.loaded)
   if (!permissionsLoaded) return null
   if (!canAccess) return <AccessDenied />
+  return children
+}
+
+/** The reports module: the report_folder permission, or ProjectManager of some project. */
+function RequireReportsAccess({ children }: { children: JSX.Element }) {
+  const { canEnter } = useReportsAccess()
+  const permissionsLoaded = useSelector((s: RootState) => s.permissions.loaded)
+  if (!permissionsLoaded) return null
+  if (!canEnter) return <AccessDenied />
   return children
 }
 
@@ -304,6 +315,7 @@ function AppContent() {
               <Route path="/legal-proceedings" element={<RequireAuth><RequirePermission resource="legal_proceeding"><LegalProceedings /></RequirePermission></RequireAuth>} />
               <Route path="/legal-proceedings/:proceedingId" element={<RequireAuth><RequirePermission resource="legal_proceeding"><LegalProceedingPage /></RequirePermission></RequireAuth>} />
               <Route path="/report-catalog" element={<RequireAuth><RequirePermission resource={CHECKLIST_RESOURCES}><ReportCatalog /></RequirePermission></RequireAuth>} />
+              <Route path="/periodic-reports" element={<RequireAuth><RequireReportsAccess><PeriodicReports /></RequireReportsAccess></RequireAuth>} />
               <Route path="/task-calendar" element={<Navigate to="/task-management" replace />} />
               <Route path="/inventory" element={<RequireAuth><InventoryLayout /></RequireAuth>}>
                 <Route index element={<InventoryDashboard />} />
