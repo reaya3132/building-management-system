@@ -37,7 +37,7 @@ function page(items: OverviewRow[], total = items.length): OverviewPage {
 describe('ReportsOverview', () => {
   it('shows the bucket counts and the rows with days left', async () => {
     overview.reports.mockResolvedValue(page([row(), row({ id: 2, name: 'גנרטור', bucket: 'due_soon', days_to_end: 6, cycle_end_date: '2026-12-19' })]))
-    render(<ReportsOverview filters={{}} onFiltersChange={vi.fn()} projects={[{ id: 9, name: 'מגדלי העיר' }]} refreshKey={0} onOpenReport={vi.fn()} />)
+    render(<ReportsOverview filters={{}} onFiltersChange={vi.fn()} projects={[{ id: 9, name: 'מגדלי העיר' }]} refreshKey={0} onOpenReport={vi.fn()} onOpenCycles={vi.fn()} />)
     expect(await screen.findByText('גנרטור')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /מתוזמנים\s*2/ })).toBeInTheDocument()
     expect(screen.getByText('לפני 3 ימים')).toBeInTheDocument()
@@ -55,10 +55,10 @@ describe('ReportsOverview', () => {
     overview.reports.mockResolvedValue(page([row()]))
     const onChange = vi.fn()
     const u = userEvent.setup()
-    const { rerender } = render(<ReportsOverview filters={{}} onFiltersChange={onChange} refreshKey={0} onOpenReport={vi.fn()} />)
+    const { rerender } = render(<ReportsOverview filters={{}} onFiltersChange={onChange} refreshKey={0} onOpenReport={vi.fn()} onOpenCycles={vi.fn()} />)
     await u.click(await screen.findByRole('button', { name: /^פג תוקף\s*1/ }))
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ bucket: 'expired', page: undefined }))
-    rerender(<ReportsOverview filters={{ bucket: 'expired', type: 7 }} onFiltersChange={onChange} refreshKey={0} onOpenReport={vi.fn()} />)
+    rerender(<ReportsOverview filters={{ bucket: 'expired', type: 7 }} onFiltersChange={onChange} refreshKey={0} onOpenReport={vi.fn()} onOpenCycles={vi.fn()} />)
     await waitFor(() => expect(overview.reports).toHaveBeenLastCalledWith(
       expect.objectContaining({ bucket: 'expired', report_type_item_id: 7 })))
     expect(await screen.findByRole('button', { name: 'הסרת הסינון בדיקת מעלית' })).toBeInTheDocument()
@@ -68,10 +68,16 @@ describe('ReportsOverview', () => {
   it('inside a project: fixed project, no project column, row opens the report', async () => {
     overview.reports.mockResolvedValue(page([row()]))
     const onOpen = vi.fn()
+    const onCycles = vi.fn()
     const u = userEvent.setup()
-    render(<ReportsOverview filters={{ project: 3 }} onFiltersChange={vi.fn()} fixedProjectId={9} refreshKey={0} onOpenReport={onOpen} />)
+    render(<ReportsOverview filters={{ project: 3 }} onFiltersChange={vi.fn()} fixedProjectId={9} refreshKey={0} onOpenReport={onOpen} onOpenCycles={onCycles} />)
     await u.click(await screen.findByRole('row', { name: /בדיקת מעלית/ }))
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
+    await u.click(screen.getByRole('button', { name: '3 מחזורים של בדיקת מעלית' }))
+    expect(onCycles).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
+    expect(onOpen).toHaveBeenCalledTimes(1)   // the clock does not also open the report
+    const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())
+    expect(headers.indexOf('תאריך סיום')).toBe(headers.indexOf('תאריך התחלה') + 1)
     expect(screen.getByRole('columnheader', { name: 'בניין' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'בניין' })).toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'פרויקט' })).toBeNull()
@@ -82,7 +88,7 @@ describe('ReportsOverview', () => {
     overview.reports.mockResolvedValue(page([]))
     const onChange = vi.fn()
     const u = userEvent.setup()
-    render(<ReportsOverview filters={{ bucket: 'valid' }} onFiltersChange={onChange} refreshKey={0} onOpenReport={vi.fn()} />)
+    render(<ReportsOverview filters={{ bucket: 'valid' }} onFiltersChange={onChange} refreshKey={0} onOpenReport={vi.fn()} onOpenCycles={vi.fn()} />)
     expect(await screen.findByText('לא נמצאו דוחות מתאימים')).toBeInTheDocument()
     await u.click(screen.getByRole('button', { name: 'ניקוי הסינון' }))
     expect(onChange).toHaveBeenCalledWith({ folder: undefined, sort: undefined })

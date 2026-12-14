@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, FileText, Search, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, FileText, History, Search, X } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import {
   BUCKET_LABELS,
@@ -16,7 +16,7 @@ import {
   type ReportFolder,
   type ValidityBucket,
 } from '../../lib/periodicReportsApi'
-import { Alert, EmptyState, RowSkeleton, StateBadge, TD, TH } from './reportUi'
+import { Alert, CyclesButton, EmptyState, ReportPlace, RowSkeleton, StateBadge, TD, TH } from './reportUi'
 
 export const PAGE_SIZE = 25
 
@@ -100,6 +100,7 @@ interface Props {
   projects?: NamedRef[]
   refreshKey: number
   onOpenReport: (row: OverviewRow) => void
+  onOpenCycles: (row: OverviewRow) => void
 }
 
 /**
@@ -107,7 +108,7 @@ interface Props {
  * counts, the table sorted by end date with expired and scheduled rows tinted, and paging.
  * Every filter lives in the caller's URL; the server does the filtering, counting and paging.
  */
-export default function ReportsOverview({ filters, onFiltersChange, fixedProjectId, projects, refreshKey, onOpenReport }: Props) {
+export default function ReportsOverview({ filters, onFiltersChange, fixedProjectId, projects, refreshKey, onOpenReport, onOpenCycles }: Props) {
   const [data, setData] = useState<OverviewPage | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -262,16 +263,16 @@ export default function ReportsOverview({ filters, onFiltersChange, fixedProject
               <th className={TH}>שם הדוח</th>
               <th className={TH}>{fixedProjectId ? 'בניין' : 'פרויקט · בניין'}</th>
               <th className={TH}>תיקייה</th>
-              <th className={TH}>תאריך התחלה</th>
-              <th className={cn(TH, 'text-center')} title="מחזורים">
-                <Clock className="inline h-4 w-4" aria-hidden /><span className="sr-only">מחזורים</span>
-              </th>
               <th className={TH}>מצב</th>
+              <th className={TH}>תאריך התחלה</th>
               <th className={TH} aria-sort={sortDesc ? 'descending' : 'ascending'}>
                 <button type="button" onClick={() => set({ sort: sortDesc ? undefined : '-end_date' })}
                   className="inline-flex items-center gap-1 font-medium text-gray-700 dark:text-gray-200 hover:text-blue-600">
-                  תוקף עד {sortDesc ? <ArrowDown className="h-3.5 w-3.5" /> : <ArrowUp className="h-3.5 w-3.5" />}
+                  תאריך סיום {sortDesc ? <ArrowDown className="h-3.5 w-3.5" /> : <ArrowUp className="h-3.5 w-3.5" />}
                 </button>
+              </th>
+              <th className={TH} title="מחזורים">
+                <History className="inline h-4 w-4" aria-hidden /><span className="sr-only">מחזורים</span>
               </th>
             </tr>
           </thead>
@@ -299,20 +300,12 @@ export default function ReportsOverview({ filters, onFiltersChange, fixedProject
                       </div>
                     </div>
                   </td>
-                  <td className={TD}>
-                    {fixedProjectId ? (r.building?.name ?? 'כל הפרויקט') : (
-                      <>
-                        <div className="text-gray-900 dark:text-gray-100">{r.project.name}</div>
-                        <div className="text-xs text-gray-500">{r.building?.name ?? 'כל הפרויקט'}</div>
-                      </>
-                    )}
-                  </td>
+                  <td className={TD}><ReportPlace project={fixedProjectId ? undefined : r.project.name} building={r.building?.name ?? null} /></td>
                   <td className={cn(TD, 'text-gray-600 dark:text-gray-300')}>{r.folder.name}</td>
+                  <td className={TD}><RowStatus row={r} /></td>
                   <td className={cn(TD, 'whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300')}>
                     {r.cycle_start_date ? formatDate(r.cycle_start_date) : <span className="text-gray-400">—</span>}
                   </td>
-                  <td className={cn(TD, 'text-center tabular-nums text-gray-600 dark:text-gray-300')}>{r.cycle_count}</td>
-                  <td className={TD}><RowStatus row={r} /></td>
                   <td className={cn(TD, 'whitespace-nowrap')}>
                     {r.cycle_end_date ? (
                       <>
@@ -321,6 +314,7 @@ export default function ReportsOverview({ filters, onFiltersChange, fixedProject
                       </>
                     ) : <span className="text-gray-400">—</span>}
                   </td>
+                  <td className={TD}><CyclesButton count={r.cycle_count} reportName={r.name} onClick={() => onOpenCycles(r)} /></td>
                 </tr>
               )
             })}

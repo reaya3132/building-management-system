@@ -51,6 +51,8 @@ export default function PeriodicReports() {
   const openFolderId = Number(params.get('mfolder')) || null
   const projectView = params.get('pv') === 'reports' ? 'reports' : 'folders'
   const reportId = Number(params.get('report')) || null
+  const cyclesParam = params.get('cycles')
+  const cyclesView = cyclesParam === 'all' ? 'all' : Number(cyclesParam) || null
   const reportProjectId = Number(params.get('rp')) || projectId
   const filters = useMemo(() => readFilters(params), [params])
 
@@ -96,7 +98,8 @@ export default function PeriodicReports() {
     return (
       <ReportPage key={reportId} projectId={reportProjectId} reportId={reportId}
         projectName={projects.find((p) => p.id === reportProjectId)?.name} canManage={access.canManage(reportProjectId)} users={users}
-        onClose={() => go({ report: null, rp: null })} onOpenProject={() => openProject(reportProjectId)}
+        cyclesView={cyclesView} onCyclesView={(v) => go({ cycles: v })}
+        onClose={() => go({ report: null, rp: null, cycles: null })} onOpenProject={() => openProject(reportProjectId)}
         onChanged={() => setRefreshKey((k) => k + 1)} />
     )
   }
@@ -156,7 +159,8 @@ export default function PeriodicReports() {
           </div>
           {view === 'all' ? (
             <ReportsOverview filters={filters} onFiltersChange={setFilters} projects={visibleProjects} refreshKey={refreshKey}
-              onOpenReport={(r) => go({ report: r.id, rp: r.project.id })} />
+              onOpenReport={(r) => go({ report: r.id, rp: r.project.id })}
+              onOpenCycles={(r) => go({ report: r.id, rp: r.project.id, cycles: 'all' })} />
           ) : (
             <ProjectsGrid onOpen={(p) => openProject(p.id)} />
           )}
@@ -166,10 +170,12 @@ export default function PeriodicReports() {
       {project && (
         openFolderId ? (
           <FolderReports key={openFolderId} project={project} folderId={openFolderId} canManage={access.canManage(project.id)}
-            refreshKey={refreshKey} onBack={() => openProject(project.id)} onOpenReport={(id) => go({ report: id, rp: null })} />
+            refreshKey={refreshKey} onBack={() => openProject(project.id)} onOpenReport={(id) => go({ report: id, rp: null })}
+            onOpenCycles={(id) => go({ report: id, rp: null, cycles: 'all' })} />
         ) : projectView === 'reports' ? (
           <ReportsOverview key={project.id} filters={filters} onFiltersChange={setFilters} fixedProjectId={project.id}
-            refreshKey={refreshKey} onOpenReport={(r) => go({ report: r.id, rp: null })} />
+            refreshKey={refreshKey} onOpenReport={(r) => go({ report: r.id, rp: null })}
+            onOpenCycles={(r) => go({ report: r.id, rp: null, cycles: 'all' })} />
         ) : (
           <FolderList key={project.id} project={project} canManage={access.canManage(project.id)} onOpen={(id) => go({ mfolder: id })} />
         )

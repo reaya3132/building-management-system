@@ -12,7 +12,7 @@ import {
   type ReportFolder,
   type ReportProject,
 } from '../../lib/periodicReportsApi'
-import { Alert, BuildingsLine, EmptyState, PRIMARY_BUTTON, RowSkeleton, Segmented, StateBadge, TD, TEXT_BUTTON, TH, Validity } from './reportUi'
+import { Alert, BuildingsLine, CyclesButton, EmptyState, PRIMARY_BUTTON, ReportPlace, RowSkeleton, Segmented, StateBadge, TD, TEXT_BUTTON, TH, Validity } from './reportUi'
 import AddReportsModal from './AddReportsModal'
 import FolderModal from './FolderModal'
 
@@ -24,13 +24,14 @@ interface Props {
   refreshKey: number
   onBack: () => void
   onOpenReport: (reportId: number) => void
+  onOpenCycles: (reportId: number) => void
 }
 
 /**
  * One folder: its name with the buildings under it, its reports (active or archived) and
  * the actions on the folder. An archived folder is view only, its reports included.
  */
-export default function FolderReports({ project, folderId, canManage, refreshKey, onBack, onOpenReport }: Props) {
+export default function FolderReports({ project, folderId, canManage, refreshKey, onBack, onOpenReport, onOpenCycles }: Props) {
   const [folder, setFolder] = useState<ReportFolder | null>(null)
   const [reports, setReports] = useState<PeriodicReport[]>([])
   const [archived, setArchived] = useState(false)
@@ -145,15 +146,18 @@ export default function FolderReports({ project, folderId, canManage, refreshKey
                 <thead className="bg-gray-50/80 dark:bg-gray-900/40 text-gray-500 dark:text-gray-400">
                   <tr>
                     <th className={TH}>דוח</th>
+                    <th className={TH}>בניין</th>
                     <th className={TH}>מצב</th>
                     <th className={TH}>מחזוריות</th>
+                    <th className={TH}>תאריך התחלה</th>
                     <th className={TH}>תאריך סיום</th>
                     <th className={TH}>תוקף</th>
                     <th className={TH}>אחראי</th>
+                    <th className={TH}>מחזורים</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                  {loading && reports.length === 0 && <RowSkeleton columns={6} />}
+                  {loading && reports.length === 0 && <RowSkeleton columns={9} />}
                   {reports.map((r) => (
                     <tr key={r.id} className="cursor-pointer hover:bg-gray-50/80 dark:hover:bg-gray-700/30" onClick={() => onOpenReport(r.id)}>
                       <td className={TD}>
@@ -161,10 +165,11 @@ export default function FolderReports({ project, folderId, canManage, refreshKey
                           onClick={(e) => { e.stopPropagation(); onOpenReport(r.id) }}>
                           {r.name}
                         </button>
-                        <BuildingsLine names={r.building ? [r.building.name] : []} />
                       </td>
+                      <td className={TD}><ReportPlace building={r.building?.name ?? null} /></td>
                       <td className={TD}><StateBadge state={reportState(r)} /></td>
                       <td className={TD}><span className="text-gray-700 dark:text-gray-300">{periodicityLabel(r.periodicity)}</span></td>
+                      <td className={TD}><span className="text-gray-700 dark:text-gray-300">{formatDate(r.current_cycle?.start_date ?? null)}</span></td>
                       <td className={TD}>
                         <span className="text-gray-700 dark:text-gray-300">
                           {r.current_cycle ? (r.current_cycle.end_date ? formatDate(r.current_cycle.end_date) : 'ללא') : '—'}
@@ -172,6 +177,8 @@ export default function FolderReports({ project, folderId, canManage, refreshKey
                       </td>
                       <td className={TD}><Validity color={r.validity_color} withLabel /></td>
                       <td className={TD}><span className="text-gray-700 dark:text-gray-300">{r.primary_assignee?.full_name ?? '—'}</span></td>
+                      {/* cycles are numbered from 1 and never deleted, so the current number is the count */}
+                      <td className={TD}><CyclesButton count={r.current_cycle?.cycle_no ?? 0} reportName={r.name} onClick={() => onOpenCycles(r.id)} /></td>
                     </tr>
                   ))}
                 </tbody>
