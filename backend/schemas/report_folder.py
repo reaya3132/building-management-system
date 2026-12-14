@@ -7,7 +7,8 @@ sorted alphabetically, for the client to show under the name.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
@@ -89,3 +90,58 @@ class ReportFolderProject(BaseModel):
     id: int
     name: str
     is_active: bool
+
+
+# ── All-reports view (section 9.6) ──────────────────────────────────────────────
+
+ValidityBucket = Literal["expired", "due_soon", "valid", "preparation", "no_end_date"]
+
+
+class OverviewRef(BaseModel):
+    id: int
+    name: str
+
+
+class BucketCounts(BaseModel):
+    expired: int = 0
+    due_soon: int = 0
+    valid: int = 0
+    preparation: int = 0
+    no_end_date: int = 0
+
+
+class ReportOverviewRow(BaseModel):
+    id: int
+    name: str
+    report_type: OverviewRef
+    project: OverviewRef
+    building: OverviewRef | None
+    folder: OverviewRef
+    lifecycle_state: Literal["preparation", "active", "inactive", "archived"]
+    tracking_stopped: bool
+    cycle_start_date: date | None
+    cycle_end_date: date | None
+    bucket: ValidityBucket | None
+    days_to_end: int | None
+    periodicity_value: int | None
+    periodicity_unit: Literal["day", "week", "month"] | None
+    cycle_count: int
+
+
+class ReportOverviewPage(BaseModel):
+    items: list[ReportOverviewRow]
+    total: int
+    page: int
+    page_size: int
+    counts: BucketCounts
+    report_types: list[OverviewRef]
+    buildings: list[OverviewRef]
+
+
+class ReportProjectSummary(BaseModel):
+    id: int
+    name: str
+    is_active: bool
+    folder_count: int
+    report_count: int
+    counts: BucketCounts

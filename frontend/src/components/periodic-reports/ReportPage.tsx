@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Archive, ArchiveRestore, CalendarPlus, Lock, Pencil, PauseCircle, PlayCircle, RotateCcw, Trash2, X,
+  Archive, ArchiveRestore, CalendarPlus, ChevronDown, ChevronRight, Lock, Pencil, PauseCircle, PlayCircle, RotateCcw, Trash2,
 } from 'lucide-react'
 import ConfirmationModal from '../ConfirmationModal'
 import { Field } from '../collection/CollectionModal'
@@ -28,9 +28,12 @@ import { CompleteSetupDialog, CycleEditDialog, NewCycleDialog, ResumeTrackingDia
 interface Props {
   projectId: number
   reportId: number
+  projectName?: string
   canManage: boolean
   users: UserForTask[]
+  /** Back to the list the report was opened from. */
   onClose: () => void
+  onOpenProject: () => void
   /** The report changed (or was deleted): the folder's list should refresh. */
   onChanged: () => void
 }
@@ -115,11 +118,11 @@ function Meta({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /**
- * A report in a side panel: actions that fit its state and the user's permission, its
+ * A report as a full page: actions that fit its state and the user's permission, its
  * editable details, the current cycle, all cycles and the history. Every action goes to
- * the server and the panel shows the server's answer.
+ * the server and the page shows the server's answer.
  */
-export default function ReportPanel({ projectId, reportId, canManage, users, onClose, onChanged }: Props) {
+export default function ReportPage({ projectId, reportId, projectName, canManage, users, onClose, onOpenProject, onChanged }: Props) {
   const [report, setReport] = useState<PeriodicReport | null>(null)
   const [cycles, setCycles] = useState<ReportCycle[]>([])
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
@@ -128,7 +131,7 @@ export default function ReportPanel({ projectId, reportId, canManage, users, onC
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogName>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -147,12 +150,7 @@ export default function ReportPanel({ projectId, reportId, canManage, users, onC
   }, [projectId, reportId])
 
   useEffect(() => { load() }, [load])
-  useEffect(() => { panelRef.current?.focus() }, [reportId])
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && dialog === null) onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [dialog, onClose])
+  useEffect(() => { headingRef.current?.focus() }, [reportId])
 
   /** After a change: show the server's report, refresh cycles and the folder list. */
   const applied = async (r: PeriodicReport) => {
@@ -182,10 +180,10 @@ export default function ReportPanel({ projectId, reportId, canManage, users, onC
 
   if (!report || !draft) {
     return (
-      <PanelShell panelRef={panelRef} onClose={onClose} title={loading ? 'טוען…' : 'הדוח'}>
+      <PageShell headingRef={headingRef} projectName={projectName} onClose={onClose} onOpenProject={onOpenProject} title={loading ? 'טוען…' : 'הדוח'}>
         {loading ? <div className="space-y-3">{[0, 1, 2].map((i) => <div key={i} className="h-16 rounded-xl bg-gray-100 dark:bg-gray-700 animate-pulse" />)}</div>
           : <Alert message={error} />}
-      </PanelShell>
+      </PageShell>
     )
   }
 
@@ -203,7 +201,7 @@ export default function ReportPanel({ projectId, reportId, canManage, users, onC
   }
 
   return (
-    <PanelShell panelRef={panelRef} onClose={onClose} title={report.name}
+    <PageShell headingRef={headingRef} projectName={projectName} onClose={onClose} onOpenProject={onOpenProject} title={report.name}
       subtitle={(
         <span className="flex flex-wrap items-center gap-2">
           <StateBadge state={state} />
@@ -267,6 +265,8 @@ export default function ReportPanel({ projectId, reportId, canManage, users, onC
           </div>
         )}
 
+        <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_26rem]">
+          <div className="min-w-0 space-y-8">
         <Section title="מצב נוכחי">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
             <Meta label="תוקף"><Validity color={report.validity_color} withLabel /></Meta>
@@ -284,6 +284,33 @@ export default function ReportPanel({ projectId, reportId, canManage, users, onC
           )}
         </Section>
 
+        <Section title="מחזורים">
+          {cycles.length === 0 ? (
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {report.lifecycle_state === 'preparation' ? 'המחזור הראשון ייפתח בהשלמת ההגדרה.' : 'אין מחזורים.'}
+            </p>
+          ) : (
+            <CyclesTable cycles={cycles} />
+          )}
+        </Section>
+
+        <Section title="היסטוריה" action={history === null && (
+          <button type="button" className="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400" onClick={loadHistory}>הצגה</button>
+        )}>
+          {history !== null && (history.length === 0 ? <p className="text-sm text-gray-500">אין רשומות.</p> : (
+            <ol className="space-y-2">
+              {history.map((h) => (
+                <li key={h.id} className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+                  <span className="text-gray-900 dark:text-white">{HISTORY_LABELS[h.action] ?? h.action}</span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400">{h.user_name ?? 'מערכת'} · {formatDateTime(h.created_at)}</span>
+                </li>
+              ))}
+            </ol>
+          ))}
+        </Section>
+
+          </div>
+          <div className="min-w-0 space-y-8">
         <Section title="פרטי הדוח">
           <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (dirty && draftValid && !busy) saveDetails() }}>
             <Field label="שם" required>
@@ -354,52 +381,12 @@ export default function ReportPanel({ projectId, reportId, canManage, users, onC
           </form>
         </Section>
 
-        <Section title="מחזורים">
-          {cycles.length === 0 ? (
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              {report.lifecycle_state === 'preparation' ? 'המחזור הראשון ייפתח בהשלמת ההגדרה.' : 'אין מחזורים.'}
-            </p>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50 dark:bg-gray-900/40 text-gray-500 dark:text-gray-400">
-                  <tr><th className={TH}>#</th><th className={TH}>התחלה</th><th className={TH}>סיום</th><th className={TH}>מחזוריות</th><th className={TH}>אחראי</th></tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                  {cycles.map((c) => (
-                    <tr key={c.id} className={c.is_current ? 'bg-blue-50/40 dark:bg-blue-950/20' : undefined}>
-                      <td className={TD}>{c.cycle_no}{c.is_current && <span className="mr-1.5 text-xs text-blue-700 dark:text-blue-300">נוכחי</span>}</td>
-                      <td className={TD}>{formatDate(c.start_date)}</td>
-                      <td className={TD}>{c.end_date ? formatDate(c.end_date) : 'ללא'}</td>
-                      <td className={TD}>{periodicityLabel(c.periodicity)}</td>
-                      <td className={TD}>{c.primary_assignee?.full_name ?? '—'}{c.assignees.length > 0 && <span className="text-gray-500"> +{c.assignees.length}</span>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        <Section title="היסטוריה" action={history === null && (
-          <button type="button" className="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400" onClick={loadHistory}>הצגה</button>
-        )}>
-          {history !== null && (history.length === 0 ? <p className="text-sm text-gray-500">אין רשומות.</p> : (
-            <ol className="space-y-2">
-              {history.map((h) => (
-                <li key={h.id} className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-                  <span className="text-gray-900 dark:text-white">{HISTORY_LABELS[h.action] ?? h.action}</span>
-                  <span className="text-xs text-gray-500 dark:text-gray-400">{h.user_name ?? 'מערכת'} · {formatDateTime(h.created_at)}</span>
-                </li>
-              ))}
-            </ol>
-          ))}
-        </Section>
-
         <dl className="grid grid-cols-2 gap-3 border-t border-gray-100 dark:border-gray-700 pt-4">
           <Meta label="נוצר">{formatDateTime(report.created_at)}{report.created_by ? ` · ${report.created_by.full_name}` : ''}</Meta>
           {report.activated_at && <Meta label="ההגדרה הושלמה">{formatDateTime(report.activated_at)}</Meta>}
         </dl>
+          </div>
+        </div>
       </div>
 
       <CompleteSetupDialog isOpen={dialog === 'setup'} report={report} onClose={() => setDialog(null)} onDone={applied} />
@@ -425,30 +412,84 @@ export default function ReportPanel({ projectId, reportId, canManage, users, onC
           onChanged()
           onClose()
         }, 'מחיקת הדוח נכשלה')} />
-    </PanelShell>
+    </PageShell>
   )
 }
 
-function PanelShell({ panelRef, title, subtitle, onClose, children }: {
-  panelRef: React.RefObject<HTMLDivElement>; title: string; subtitle?: React.ReactNode; onClose: () => void; children: React.ReactNode
+function PageShell({ headingRef, title, subtitle, projectName, onClose, onOpenProject, children }: {
+  headingRef: React.RefObject<HTMLHeadingElement>; title: string; subtitle?: React.ReactNode; projectName?: string
+  onClose: () => void; onOpenProject: () => void; children: React.ReactNode
 }) {
   return (
-    <div className="fixed inset-0 z-40 flex justify-end" dir="rtl">
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} aria-hidden />
-      <aside ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
-        className="relative ml-auto flex h-full w-full max-w-xl flex-col bg-white shadow-xl outline-none dark:bg-gray-800 sm:mr-0">
-        <header className="flex items-start gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-700">
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-lg font-bold text-gray-900 dark:text-white">{title}</h2>
-            {subtitle && <div className="mt-1 text-sm text-gray-500 dark:text-gray-400">{subtitle}</div>}
-          </div>
-          <button type="button" onClick={onClose} aria-label="סגירה"
-            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300">
-            <X className="h-5 w-5" />
+    <article dir="rtl" aria-label={title} className="space-y-6">
+      <header>
+        <nav aria-label="ניווט" className="mb-2 flex flex-wrap items-center gap-1 text-sm text-gray-500 dark:text-gray-400">
+          <button type="button" onClick={onClose} className="inline-flex items-center gap-1 text-blue-600 hover:underline dark:text-blue-400">
+            <ChevronRight className="h-4 w-4" aria-hidden />חזרה לרשימה
           </button>
-        </header>
-        <div className="flex-1 overflow-y-auto px-5 py-5">{children}</div>
-      </aside>
+          {projectName && (
+            <>
+              <span aria-hidden>·</span>
+              <button type="button" onClick={onOpenProject} className="text-blue-600 hover:underline dark:text-blue-400">{projectName}</button>
+            </>
+          )}
+        </nav>
+        <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-gray-900 outline-none dark:text-white">{title}</h1>
+        {subtitle && <div className="mt-1 text-sm text-gray-500 dark:text-gray-400">{subtitle}</div>}
+      </header>
+      {children}
+    </article>
+  )
+}
+
+/** Every cycle, newest first. A row opens the cycle's own details; past cycles are view only. */
+function CyclesTable({ cycles }: { cycles: ReportCycle[] }) {
+  const [openId, setOpenId] = useState<number | null>(null)
+  return (
+    <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+      <table className="w-full text-sm">
+        <thead className="bg-gray-50 dark:bg-gray-900/40 text-gray-500 dark:text-gray-400">
+          <tr><th className={TH}>מחזור</th><th className={TH}>התחלה</th><th className={TH}>סיום</th><th className={TH}>מחזוריות</th><th className={TH}>אחראי</th></tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+          {cycles.map((c) => {
+            const open = openId === c.id
+            const toggle = () => setOpenId(open ? null : c.id)
+            return (
+              <Fragment key={c.id}>
+                <tr onClick={toggle} className={cn('cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40', c.is_current && 'bg-blue-50/40 dark:bg-blue-950/20')}>
+                  <td className={cn(TD, 'whitespace-nowrap')}>
+                    <button type="button" aria-expanded={open} onClick={(e) => { e.stopPropagation(); toggle() }}
+                      className="inline-flex items-center gap-1.5 rounded font-medium text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 dark:text-white">
+                      <ChevronDown className={cn('h-4 w-4 text-gray-400 transition-transform', !open && 'rotate-90')} aria-hidden />
+                      מחזור {c.cycle_no}
+                      {c.is_current && <span className="text-xs text-blue-700 dark:text-blue-300">נוכחי</span>}
+                    </button>
+                  </td>
+                  <td className={TD}>{formatDate(c.start_date)}</td>
+                  <td className={TD}>{c.end_date ? formatDate(c.end_date) : 'ללא'}</td>
+                  <td className={TD}>{periodicityLabel(c.periodicity)}</td>
+                  <td className={TD}>{c.primary_assignee?.full_name ?? '—'}{c.assignees.length > 0 && <span className="text-gray-500"> +{c.assignees.length}</span>}</td>
+                </tr>
+                {open && (
+                  <tr>
+                    <td colSpan={5} className="bg-gray-50/70 px-4 py-4 dark:bg-gray-900/30">
+                      <dl aria-label={`פרטי מחזור ${c.cycle_no}`} className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <Meta label="תאריך התחלה">{formatDate(c.start_date)}</Meta>
+                        <Meta label="תאריך סיום">{c.end_date ? formatDate(c.end_date) : 'ללא תאריך סיום'}</Meta>
+                        <Meta label="מחזוריות במחזור זה">{periodicityLabel(c.periodicity)}</Meta>
+                        <Meta label="אחראי ראשי">{c.primary_assignee?.full_name ?? '—'}</Meta>
+                        <Meta label="אחראים נוספים">{c.assignees.length ? c.assignees.map((u) => u.full_name).join(', ') : '—'}</Meta>
+                        <Meta label="נפתח">{formatDateTime(c.created_at)}{c.created_by ? ` · ${c.created_by.full_name}` : ''}</Meta>
+                      </dl>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            )
+          })}
+        </tbody>
+      </table>
     </div>
   )
 }

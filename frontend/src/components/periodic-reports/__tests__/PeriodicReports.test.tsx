@@ -27,7 +27,7 @@ vi.mock('../../../contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'li
 vi.mock('../../../contexts/InventorySettingsContext', () => ({ useInventorySettings: () => ({ open: vi.fn() }) }))
 
 import AddReportsModal from '../AddReportsModal'
-import ReportPanel from '../ReportPanel'
+import ReportPage from '../ReportPage'
 import { Sidebar } from '../../ui/Sidebar'
 
 beforeEach(() => vi.clearAllMocks())
@@ -124,7 +124,7 @@ describe('AddReportsModal', () => {
   })
 })
 
-// ── the report panel ───────────────────────────────────────────────────────────
+// ── the report page ───────────────────────────────────────────────────────────
 
 function report(overrides: Partial<PeriodicReport> = {}): PeriodicReport {
   return {
@@ -137,19 +137,19 @@ function report(overrides: Partial<PeriodicReport> = {}): PeriodicReport {
   }
 }
 
-function renderPanel(r: PeriodicReport, canManage = true) {
+function renderPage(r: PeriodicReport, canManage = true, cycles = r.current_cycle ? [r.current_cycle] : []) {
   reports.get.mockResolvedValue(r)
-  reports.cycles.mockResolvedValue(r.current_cycle ? [r.current_cycle] : [])
-  render(<ReportPanel projectId={9} reportId={r.id} canManage={canManage} users={[{ id: 5, full_name: 'דנה' } as any]}
-    onClose={vi.fn()} onChanged={vi.fn()} />)
+  reports.cycles.mockResolvedValue(cycles)
+  render(<ReportPage projectId={9} reportId={r.id} canManage={canManage} users={[{ id: 5, full_name: 'דנה' } as any]}
+    onClose={vi.fn()} onOpenProject={vi.fn()} onChanged={vi.fn()} />)
 }
 
 const toolbar = () => screen.queryByRole('toolbar', { name: 'פעולות על הדוח' })
 
-describe('ReportPanel', () => {
+describe('ReportPage', () => {
   it('offers Complete Setup and delete for a report in preparation', async () => {
-    renderPanel(report())
-    await screen.findByRole('dialog', { name: 'בדיקת מעלית' })
+    renderPage(report())
+    await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     const actions = within(toolbar()!)
     expect(actions.getByRole('button', { name: /השלמת הגדרה/ })).toBeInTheDocument()
     expect(actions.getByRole('button', { name: /מחיקה/ })).toBeInTheDocument()
@@ -159,8 +159,8 @@ describe('ReportPanel', () => {
   it('offers a new cycle and stop tracking for an active, tracked report', async () => {
     const cycle = { id: 1, cycle_no: 1, start_date: '2026-01-01', end_date: '2026-02-01', periodicity: { value: 1, unit: 'month' as const },
       supplier_id: null, primary_assignee: null, assignees: [], is_current: true, created_at: '2026-01-01T00:00:00Z', created_by: null }
-    renderPanel(report({ lifecycle_state: 'active', periodicity: { value: 1, unit: 'month' }, current_cycle: cycle, validity_color: 'green' }))
-    await screen.findByRole('dialog', { name: 'בדיקת מעלית' })
+    renderPage(report({ lifecycle_state: 'active', periodicity: { value: 1, unit: 'month' }, current_cycle: cycle, validity_color: 'green' }))
+    await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     const actions = within(toolbar()!)
     expect(actions.getByRole('button', { name: /מחזור חדש/ })).toBeInTheDocument()
     expect(actions.getByRole('button', { name: /הפסקת מעקב/ })).toBeInTheDocument()
@@ -169,21 +169,21 @@ describe('ReportPanel', () => {
   })
 
   it('is view only when the folder is archived', async () => {
-    renderPanel(report({ read_only: true, is_archived: true, archive_source: 'folder' }))
+    renderPage(report({ read_only: true, is_archived: true, archive_source: 'folder' }))
     expect(await screen.findByText(/התיקייה בארכיון: הדוח זמין לצפייה בלבד/)).toBeInTheDocument()
     expect(toolbar()).toBeNull()
     expect(screen.getByRole('textbox', { name: /שם/ })).toBeDisabled()
   })
 
   it('shows no actions to a viewer', async () => {
-    renderPanel(report(), false)
-    await screen.findByRole('dialog', { name: 'בדיקת מעלית' })
+    renderPage(report(), false)
+    await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     expect(toolbar()).toBeNull()
     expect(screen.queryByRole('button', { name: 'שמירת שינויים' })).toBeNull()
   })
 
   it('saves only the changed details', async () => {
-    renderPanel(report())
+    renderPage(report())
     reports.update.mockResolvedValue(report({ name: 'שם חדש' }))
     const u = userEvent.setup()
     const name = await screen.findByRole('textbox', { name: /שם/ })
@@ -191,5 +191,25 @@ describe('ReportPanel', () => {
     await u.type(name, 'שם חדש')
     await u.click(screen.getByRole('button', { name: 'שמירת שינויים' }))
     expect(reports.update).toHaveBeenCalledWith(9, 11, { name: 'שם חדש' })
+  })
+
+  it('opens a previous cycle and shows its own details, view only', async () => {
+    const base = { periodicity: { value: 1, unit: 'month' as const }, supplier_id: null, assignees: [], created_by: null }
+    const current = { ...base, id: 2, cycle_no: 2, start_date: '2026-02-01', end_date: '2026-03-01', primary_assignee: null, is_current: true, created_at: '2026-02-01T00:00:00Z' }
+    const previous = { ...base, id: 1, cycle_no: 1, start_date: '2025-02-01', end_date: '2026-02-01', periodicity: { value: 12, unit: 'month' as const },
+      primary_assignee: { id: 5, full_name: 'אחראי קודם' }, assignees: [{ id: 6, full_name: 'אחראי נוסף' }], is_current: false, created_at: '2025-02-01T00:00:00Z' }
+    renderPage(report({ lifecycle_state: 'active', periodicity: base.periodicity, current_cycle: current, validity_color: 'green' }), true, [current, previous])
+    const u = userEvent.setup()
+    const row = await screen.findByRole('button', { name: 'מחזור 1' })
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    await u.click(row)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    const details = within(screen.getByLabelText('פרטי מחזור 1'))
+    expect(details.getByText('כל 12 חודשים')).toBeInTheDocument()
+    expect(details.getByText('אחראי קודם')).toBeInTheDocument()
+    expect(details.getByText('אחראי נוסף')).toBeInTheDocument()
+    expect(details.queryByRole('button')).toBeNull()
+    await u.click(row)
+    expect(screen.queryByLabelText('פרטי מחזור 1')).toBeNull()
   })
 })

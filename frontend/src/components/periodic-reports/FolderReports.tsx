@@ -20,7 +20,7 @@ interface Props {
   project: ReportProject
   folderId: number
   canManage: boolean
-  /** Bumped by the page when a report changed in the side panel. */
+  /** Bumped by the page when a report changed on its page. */
   refreshKey: number
   onBack: () => void
   onOpenReport: (reportId: number) => void
