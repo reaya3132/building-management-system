@@ -20,6 +20,7 @@ export function notificationSubline(n: CenterNotification): string {
 
 const RED_ROW = 'bg-red-50 hover:bg-red-100 dark:bg-red-900/20 dark:hover:bg-red-900/30'
 const BLUE_ROW = 'bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/20 dark:hover:bg-blue-900/30'
+const GRAY_ROW = 'bg-gray-200 hover:bg-gray-300 dark:bg-gray-700/60 dark:hover:bg-gray-700'
 const PLAIN_ROW = 'hover:bg-gray-50 dark:hover:bg-gray-800/60'
 
 /** Row background by kind of update, read or not. */
@@ -27,6 +28,7 @@ const ROW_TINT: Record<string, string> = {
   task_assignment: RED_ROW,
   general: RED_ROW,
   task_message: BLUE_ROW,
+  task_archived: GRAY_ROW,
 }
 
 interface Props {

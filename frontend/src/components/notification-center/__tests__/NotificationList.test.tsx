@@ -110,6 +110,7 @@ describe('NotificationCenter page', () => {
         row(2, { type: 'general' }),
         row(3, { type: 'task_message' }),
         row(4, { type: 'task_date_changed' }),
+        row(5, { type: 'task_archived' }),
       ],
       headers: {},
     })
@@ -119,6 +120,7 @@ describe('NotificationCenter page', () => {
     expect(await button(2)).toHaveClass('bg-red-50')
     expect(await button(3)).toHaveClass('bg-blue-50')
     expect((await button(4)).className).not.toMatch(/(^| )bg-/)
+    expect(await button(5)).toHaveClass('bg-gray-200')
   })
 
   it('an empty view says so', async () => {
