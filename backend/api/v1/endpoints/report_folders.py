@@ -24,12 +24,15 @@ There is deliberately no DELETE: folders are archived and restored.
 from __future__ import annotations
 
 import json
+from datetime import date
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from backend.core.deps import DBSessionDep, get_current_user
 from backend.models.report_folder import ReportFolder
 from backend.schemas.report_folder import (
+    BucketCounts,
     FolderBuilding,
     FolderTypeOption,
     FolderTypeRef,
@@ -39,9 +42,15 @@ from backend.schemas.report_folder import (
     ReportFolderOut,
     ReportFolderProject,
     ReportFolderUpdate,
+    OverviewRef,
+    ReportOverviewPage,
+    ReportOverviewRow,
+    ReportProjectSummary,
+    ValidityBucket,
 )
-from backend.services.report_access import require_manage, require_view
+from backend.services.report_access import require_manage, require_view, viewable_project_ids
 from backend.services.report_folder_service import ReportFolderService
+from backend.services.report_overview_service import OverviewFilters, ReportOverviewService
 
 router = APIRouter()           # mounted at /projects
 module_router = APIRouter()    # mounted at /report-folders
@@ -178,3 +187,56 @@ async def report_folder_projects(db: DBSessionDep, user=Depends(get_current_user
     projects are never listed. One query."""
     projects = await ReportFolderService(db, user).parent_projects(include_archived=include_archived)
     return [ReportFolderProject(id=p.id, name=p.name, is_active=p.is_active) for p in projects]
+
+
+# ── All-reports view across projects (section 9.6, read only) ─────────────────
+
+@module_router.get("/reports", response_model=ReportOverviewPage)
+async def all_reports(
+    db: DBSessionDep, user=Depends(get_current_user),
+    project_id: int | None = Query(None), report_type_item_id: int | None = Query(None),
+    folder_id: int | None = Query(None), building_id: int | None = Query(None),
+    state: Literal["preparation", "active", "inactive", "archived"] | None = Query(None),
+    bucket: ValidityBucket | None = Query(None),
+    end_from: date | None = Query(None), end_to: date | None = Query(None),
+    q: str | None = Query(None, max_length=200),
+    sort: Literal["end_date", "-end_date", "name"] = Query("end_date"),
+    page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+):
+    """Every report the user may view, across parent projects, with counts per validity
+    bucket under the same filters (the bucket filter excluded). Archived reports only with
+    ``state=archived``."""
+    if end_from and end_to and end_from > end_to:
+        raise HTTPException(status_code=422, detail={"code": "invalid_date_range",
+                                                     "message": "end_from is after end_to"})
+    visible = await viewable_project_ids(db, user)
+    filters = OverviewFilters(project_id=project_id, report_type_item_id=report_type_item_id,
+                              folder_id=folder_id, building_id=building_id, state=state, bucket=bucket,
+                              end_from=end_from, end_to=end_to, q=q)
+    rows, total, counts, types, buildings = await ReportOverviewService(db).list_reports(
+        visible, filters, sort=sort, page=page, page_size=page_size)
+
+    def ref(i, n):
+        return OverviewRef(id=i, name=n)
+
+    return ReportOverviewPage(
+        items=[ReportOverviewRow(
+            id=r.id, name=r.name, report_type=ref(r.report_type_id, r.report_type_name),
+            project=ref(r.project_id, r.project_name),
+            building=ref(r.building_id, r.building_name or "") if r.building_id is not None else None,
+            folder=ref(r.folder_id, r.folder_name), lifecycle_state=r.state, tracking_stopped=r.tracking_stopped,
+            cycle_start_date=r.cycle_start, cycle_end_date=r.cycle_end, bucket=r.bucket,
+            days_to_end=r.days_to_end, periodicity_value=r.periodicity_value,
+            periodicity_unit=r.periodicity_unit, cycle_count=r.cycle_count) for r in rows],
+        total=total, page=page, page_size=page_size, counts=BucketCounts(**counts),
+        report_types=[ref(i, n) for i, n in types], buildings=[ref(i, n) for i, n in buildings])
+
+
+@module_router.get("/projects/summary", response_model=list[ReportProjectSummary])
+async def projects_summary(db: DBSessionDep, user=Depends(get_current_user),
+                           include_archived: bool = Query(False, description="also archived projects")):
+    """Per parent project the user may view: folder and report counts and counts per bucket."""
+    visible = await viewable_project_ids(db, user)
+    summaries = await ReportOverviewService(db).project_summaries(visible, include_archived=include_archived)
+    return [ReportProjectSummary(id=p.id, name=p.name, is_active=p.is_active, folder_count=fc,
+                                 report_count=rc, counts=BucketCounts(**c)) for p, fc, rc, c in summaries]

@@ -60,3 +60,14 @@ async def require_manage(db: AsyncSession, user, project_id: int) -> Project:
         raise _forbidden("manage")
     ReportFolderService.ensure_parent(project, for_write=True)
     return project
+
+
+async def viewable_project_ids(db: AsyncSession, user) -> set[int] | None:
+    """The projects whose reports the user may view, for lists across projects (section 9.6):
+    None = every project (global report_folder read or update), otherwise the projects
+    where the user is the IAM ProjectManager. Same rule as ``require_view``; callers still
+    keep parent projects only."""
+    if await _has_global(db, user, Action.READ.value) or await _has_global(db, user, Action.UPDATE.value):
+        return None
+    roles = (await PermissionsEngine(db).get_user_roles(user.id, None))["project_roles"]
+    return {int(r["project_id"]) for r in roles if r["role"] == ProjectRole.MANAGER.value}

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Building2, History } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { STATE_LABELS, type ReportState, type ValidityColor } from '../../lib/periodicReportsApi'
 
@@ -107,4 +108,30 @@ export function RowSkeleton({ columns, rows = 3 }: { columns: number; rows?: num
 export function BuildingsLine({ names, className }: { names: string[]; className?: string }) {
   if (names.length === 0) return null
   return <div className={cn('mt-0.5 text-[13px] text-gray-500 dark:text-gray-400 truncate', className)} title={names.join(', ')}>{names.join(', ')}</div>
+}
+
+/** The clock with a report's number of cycles; a click opens the page of all its cycles. */
+export function CyclesButton({ count, reportName, onClick }: { count: number; reportName: string; onClick: () => void }) {
+  return (
+    <button type="button" disabled={count === 0} title={count === 0 ? 'אין עדיין מחזורים' : 'לכל המחזורים'}
+      aria-label={`${count} מחזורים של ${reportName}`} onClick={(e) => { e.stopPropagation(); onClick() }}
+      onKeyDown={(e) => e.stopPropagation()}
+      className={cn('inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-2.5 py-1 text-sm font-semibold tabular-nums text-blue-700 transition',
+        'hover:border-blue-400 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+        'disabled:pointer-events-none disabled:text-gray-400 dark:border-gray-600 dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-gray-700')}>
+      <History className="h-4 w-4" aria-hidden />{count}
+    </button>
+  )
+}
+
+/** Where a report belongs: the project and the building, prominent. */
+export function ReportPlace({ project, building }: { project?: string; building: string | null }) {
+  return (
+    <div className="min-w-0">
+      {project && <div className="font-bold text-gray-900 dark:text-white">{project}</div>}
+      <div className={cn('flex items-center gap-1.5', project ? 'mt-0.5 font-semibold text-gray-700 dark:text-gray-200' : 'font-bold text-gray-900 dark:text-white')}>
+        <Building2 className="h-4 w-4 flex-shrink-0 text-gray-400" aria-hidden />{building ?? 'כל הפרויקט'}
+      </div>
+    </div>
+  )
 }

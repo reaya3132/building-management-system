@@ -113,7 +113,7 @@ export function NewCycleDialog({ isOpen, report, onClose, onDone }: ReportDialog
   const [date, setDate] = useState('')
   useEffect(() => { if (isOpen) { setOption(previousEnd ? 'previous_end' : 'today'); setDate('') } }, [isOpen, previousEnd])
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} icon={CalendarPlus} title="מחזור חדש" submitLabel="פתיחת מחזור"
+    <Dialog isOpen={isOpen} onClose={onClose} icon={CalendarPlus} title="חידוש אישור" submitLabel="חידוש אישור"
       subtitle={`${periodicityLabel(report.periodicity)} · תאריך הסיום יחושב אוטומטית`}
       canSubmit={option !== 'date' || date !== ''}
       onSubmit={async () => {
@@ -144,7 +144,7 @@ export function ResumeTrackingDialog({ isOpen, report, onClose, onDone }: Report
         <label className="flex items-center gap-2 text-sm"><input type="radio" name="mode" checked={mode === 'reopen'} onChange={() => setMode('reopen')} />
           המשך המחזור הנוכחי עם תאריך סיום חדש</label>
         <label className="flex items-center gap-2 text-sm"><input type="radio" name="mode" checked={mode === 'new_cycle'} onChange={() => setMode('new_cycle')} />
-          פתיחת מחזור חדש (המחזור הנוכחי נשמר בהיסטוריה)</label>
+          חידוש אישור (המחזור הנוכחי נשמר בהיסטוריה)</label>
       </fieldset>
       {mode === 'reopen' ? (
         <Field label="תאריך סיום" required>
@@ -178,7 +178,7 @@ export function CycleEditDialog({ isOpen, report, cycle, users, onClose, onDone 
   const hasEnd = cycle.end_date !== null
   const canSubmit = (!hasEnd || end !== '') && (cycle.periodicity === null || start !== '')
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} icon={CalendarClock} title={`עריכת מחזור ${cycle.cycle_no}`} submitLabel="שמירה"
+    <Dialog isOpen={isOpen} onClose={onClose} icon={CalendarClock} title={`עריכת ${cycle.cycle_no}. ${report.name}`} submitLabel="שמירה"
       subtitle="שינוי כאן חל על המחזור הנוכחי בלבד" canSubmit={canSubmit}
       onSubmit={async () => {
         await periodicReportsApi.updateCycle(report.project_id, report.id, cycle.id, {

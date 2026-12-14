@@ -67,8 +67,8 @@ export default function FolderList({ project, canManage, onOpen }: Props) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-gray-900 dark:text-white">{project.name}</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400">תיקיות דוחות{!project.is_active && ' · הפרויקט בארכיון'}</p>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">תיקיות דוחות</h2>
+          {!project.is_active && <p className="text-sm text-gray-500 dark:text-gray-400">הפרויקט בארכיון</p>}
         </div>
         <div className="flex items-center gap-2">
           <Segmented label="תצוגת תיקיות" value={archived} onChange={setArchived}

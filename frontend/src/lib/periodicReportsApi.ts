@@ -259,6 +259,98 @@ export const periodicReportsApi = {
     api.get<HistoryEntry[]>(`${reportBase(projectId)}/${reportId}/history`).then((r) => r.data),
 }
 
+// ── all-reports view (spec section 9.6) ────────────────────────────────────────
+
+/** Display-only validity bucket, computed by the server from the current cycle. */
+export type ValidityBucket = 'expired' | 'due_soon' | 'valid' | 'preparation' | 'no_end_date'
+export type BucketCounts = Record<ValidityBucket, number>
+export type OverviewSort = 'end_date' | '-end_date' | 'name'
+
+export interface NamedRef {
+  id: number
+  name: string
+}
+
+export interface OverviewRow {
+  id: number
+  name: string
+  report_type: NamedRef
+  project: NamedRef
+  building: NamedRef | null
+  folder: NamedRef
+  lifecycle_state: ReportState
+  tracking_stopped: boolean
+  cycle_start_date: string | null
+  cycle_end_date: string | null
+  bucket: ValidityBucket | null
+  days_to_end: number | null
+  periodicity_value: number | null
+  periodicity_unit: PeriodicityUnit | null
+  cycle_count: number
+}
+
+export interface OverviewPage {
+  items: OverviewRow[]
+  total: number
+  page: number
+  page_size: number
+  counts: BucketCounts
+  /** Filter choices: report types of the visible reports. */
+  report_types: NamedRef[]
+  /** Filter choices: buildings of the visible reports (within the project filter). */
+  buildings: NamedRef[]
+}
+
+export interface OverviewQuery {
+  project_id?: number
+  report_type_item_id?: number
+  folder_id?: number
+  building_id?: number
+  state?: ReportState
+  bucket?: ValidityBucket
+  end_from?: string
+  end_to?: string
+  q?: string
+  sort?: OverviewSort
+  page?: number
+  page_size?: number
+}
+
+export interface ProjectSummary {
+  id: number
+  name: string
+  is_active: boolean
+  folder_count: number
+  report_count: number
+  counts: BucketCounts
+}
+
+export const overviewApi = {
+  reports: (query: OverviewQuery) =>
+    api.get<OverviewPage>('/report-folders/reports', { params: query }).then((r) => r.data),
+  projects: (includeArchived = false) =>
+    api.get<ProjectSummary[]>('/report-folders/projects/summary', { params: { include_archived: includeArchived } })
+      .then((r) => r.data),
+}
+
+/** Bucket labels; the order is the order of the summary cards. "due_soon" = inside the reminder window. */
+export const BUCKET_LABELS: Record<ValidityBucket, string> = {
+  expired: 'פג תוקף',
+  due_soon: 'מתוזמנים',
+  valid: 'בתוקף',
+  preparation: 'בהכנה',
+  no_end_date: 'ללא תאריך סיום',
+}
+
+/** "בעוד 6 ימים" / "היום" / "לפני 3 ימים". */
+export function daysLabel(days: number | null): string {
+  if (days === null) return ''
+  if (days === 0) return 'היום'
+  const n = Math.abs(days)
+  const word = n === 1 ? 'יום אחד' : `${n} ימים`
+  return days > 0 ? `בעוד ${word}` : `לפני ${word}`
+}
+
 // ── labels ─────────────────────────────────────────────────────────────────────
 
 export const STATE_LABELS: Record<ReportState, string> = {
@@ -349,7 +441,7 @@ const ERROR_CODES: Record<string, string> = {
   not_active: 'הפעולה אפשרית רק לדוח פעיל.',
   already_stopped: 'המעקב כבר הופסק.',
   not_stopped: 'המעקב אינו מופסק.',
-  tracking_stopped: 'המעקב מופסק. יש לחדש אותו כדי לפתוח מחזור חדש.',
+  tracking_stopped: 'המעקב מופסק. יש לחדש אותו כדי לחדש את האישור.',
   end_date_required: 'יש להזין תאריך סיום. רק הפסקת מעקב מסירה אותו.',
   no_end_date: 'למחזור הזה אין תאריך סיום.',
   end_before_start: 'תאריך הסיום אינו יכול להיות לפני תאריך ההתחלה.',

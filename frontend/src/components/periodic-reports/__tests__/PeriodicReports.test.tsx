@@ -27,7 +27,7 @@ vi.mock('../../../contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'li
 vi.mock('../../../contexts/InventorySettingsContext', () => ({ useInventorySettings: () => ({ open: vi.fn() }) }))
 
 import AddReportsModal from '../AddReportsModal'
-import ReportPanel from '../ReportPanel'
+import ReportPage from '../ReportPage'
 import { Sidebar } from '../../ui/Sidebar'
 
 beforeEach(() => vi.clearAllMocks())
@@ -124,7 +124,7 @@ describe('AddReportsModal', () => {
   })
 })
 
-// ── the report panel ───────────────────────────────────────────────────────────
+// ── the report page ───────────────────────────────────────────────────────────
 
 function report(overrides: Partial<PeriodicReport> = {}): PeriodicReport {
   return {
@@ -137,59 +137,145 @@ function report(overrides: Partial<PeriodicReport> = {}): PeriodicReport {
   }
 }
 
-function renderPanel(r: PeriodicReport, canManage = true) {
+function renderPage(r: PeriodicReport, canManage = true, cycles = r.current_cycle ? [r.current_cycle] : [],
+  cyclesView: 'all' | number | null = null) {
+  const onCyclesView = vi.fn()
   reports.get.mockResolvedValue(r)
-  reports.cycles.mockResolvedValue(r.current_cycle ? [r.current_cycle] : [])
-  render(<ReportPanel projectId={9} reportId={r.id} canManage={canManage} users={[{ id: 5, full_name: 'דנה' } as any]}
-    onClose={vi.fn()} onChanged={vi.fn()} />)
+  reports.cycles.mockResolvedValue(cycles)
+  render(<ReportPage projectId={9} reportId={r.id} canManage={canManage} users={[{ id: 5, full_name: 'דנה' } as any]}
+    cyclesView={cyclesView} onCyclesView={onCyclesView} onClose={vi.fn()} onOpenProject={vi.fn()} onChanged={vi.fn()} />)
+  return onCyclesView
 }
 
 const toolbar = () => screen.queryByRole('toolbar', { name: 'פעולות על הדוח' })
 
-describe('ReportPanel', () => {
+describe('ReportPage', () => {
   it('offers Complete Setup and delete for a report in preparation', async () => {
-    renderPanel(report())
-    await screen.findByRole('dialog', { name: 'בדיקת מעלית' })
+    renderPage(report())
+    await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     const actions = within(toolbar()!)
     expect(actions.getByRole('button', { name: /השלמת הגדרה/ })).toBeInTheDocument()
     expect(actions.getByRole('button', { name: /מחיקה/ })).toBeInTheDocument()
-    expect(actions.queryByRole('button', { name: /מחזור חדש/ })).toBeNull()
+    expect(actions.queryByRole('button', { name: /חידוש אישור/ })).toBeNull()
   })
 
   it('offers a new cycle and stop tracking for an active, tracked report', async () => {
     const cycle = { id: 1, cycle_no: 1, start_date: '2026-01-01', end_date: '2026-02-01', periodicity: { value: 1, unit: 'month' as const },
       supplier_id: null, primary_assignee: null, assignees: [], is_current: true, created_at: '2026-01-01T00:00:00Z', created_by: null }
-    renderPanel(report({ lifecycle_state: 'active', periodicity: { value: 1, unit: 'month' }, current_cycle: cycle, validity_color: 'green' }))
-    await screen.findByRole('dialog', { name: 'בדיקת מעלית' })
+    renderPage(report({ lifecycle_state: 'active', periodicity: { value: 1, unit: 'month' }, current_cycle: cycle, validity_color: 'green' }))
+    await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     const actions = within(toolbar()!)
-    expect(actions.getByRole('button', { name: /מחזור חדש/ })).toBeInTheDocument()
-    expect(actions.getByRole('button', { name: /הפסקת מעקב/ })).toBeInTheDocument()
+    expect(actions.getByRole('button', { name: /חידוש אישור/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'הפסקת מעקב' })).toBeInTheDocument()
     expect(actions.queryByRole('button', { name: /מחיקה/ })).toBeNull()
     expect(screen.getAllByText('בתוקף').length).toBeGreaterThan(0)
   })
 
   it('is view only when the folder is archived', async () => {
-    renderPanel(report({ read_only: true, is_archived: true, archive_source: 'folder' }))
+    renderPage(report({ read_only: true, is_archived: true, archive_source: 'folder' }))
     expect(await screen.findByText(/התיקייה בארכיון: הדוח זמין לצפייה בלבד/)).toBeInTheDocument()
     expect(toolbar()).toBeNull()
-    expect(screen.getByRole('textbox', { name: /שם/ })).toBeDisabled()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'עריכה' })).toBeNull()
   })
 
   it('shows no actions to a viewer', async () => {
-    renderPanel(report(), false)
-    await screen.findByRole('dialog', { name: 'בדיקת מעלית' })
+    renderPage(report(), false)
+    await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     expect(toolbar()).toBeNull()
     expect(screen.queryByRole('button', { name: 'שמירת שינויים' })).toBeNull()
   })
 
   it('saves only the changed details', async () => {
-    renderPanel(report())
+    renderPage(report())
     reports.update.mockResolvedValue(report({ name: 'שם חדש' }))
     const u = userEvent.setup()
-    const name = await screen.findByRole('textbox', { name: /שם/ })
+    const edit = await screen.findByRole('button', { name: 'עריכה' })
+    expect(screen.queryByRole('textbox')).toBeNull()   // read only until editing is asked for
+    await u.click(edit)
+    const name = screen.getByRole('textbox', { name: /שם/ })
     await u.clear(name)
     await u.type(name, 'שם חדש')
     await u.click(screen.getByRole('button', { name: 'שמירת שינויים' }))
     expect(reports.update).toHaveBeenCalledWith(9, 11, { name: 'שם חדש' })
+    expect(await screen.findByRole('heading', { level: 1, name: 'שם חדש' })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('cancelling an edit drops the changes', async () => {
+    renderPage(report())
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'עריכה' }))
+    await u.type(screen.getByRole('textbox', { name: /שם/ }), ' זמני')
+    await u.click(screen.getByRole('button', { name: 'ביטול' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'בדיקת מעלית' })).toBeInTheDocument()
+    await u.click(screen.getByRole('button', { name: 'עריכה' }))
+    expect(screen.getByRole('textbox', { name: /שם/ })).toHaveValue('בדיקת מעלית')
+    expect(reports.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('the pages of the cycles', () => {
+  const base = { periodicity: { value: 1, unit: 'month' as const }, supplier_id: null, assignees: [], created_by: null }
+  const current = { ...base, id: 2, cycle_no: 2, start_date: '2026-02-01', end_date: '2026-03-01', primary_assignee: null, is_current: true, created_at: '2026-02-01T00:00:00Z' }
+  const previous = { ...base, id: 1, cycle_no: 1, start_date: '2025-02-01', end_date: '2026-02-01', periodicity: { value: 12, unit: 'month' as const },
+    primary_assignee: { id: 5, full_name: 'אחראי קודם' }, assignees: [{ id: 6, full_name: 'אחראי נוסף' }], is_current: false, created_at: '2025-02-01T00:00:00Z' }
+  const active = report({ lifecycle_state: 'active', periodicity: base.periodicity, current_cycle: current, validity_color: 'red' })
+
+  it('the clock on the report leads to all its cycles, and an expired report says so', async () => {
+    const open = renderPage(active, true, [current, previous])
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: '2 מחזורים של בדיקת מעלית' }))
+    expect(open).toHaveBeenCalledWith('all')
+    expect(screen.getByText('תוקף הדוח פג')).toBeInTheDocument()
+    expect(screen.queryByText('1. בדיקת מעלית')).toBeNull()   // past cycles are only on their own page
+    expect(reports.history).not.toHaveBeenCalled()
+  })
+
+  it('the cycles page opens a previous cycle', async () => {
+    const open = renderPage(active, true, [current, previous], 'all')
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: '1. בדיקת מעלית' }))
+    expect(open).toHaveBeenCalledWith(1)
+  })
+
+  it('a previous cycle is a full page with its own details, view only', async () => {
+    renderPage(active, true, [current, previous], 1)
+    expect(await screen.findByRole('heading', { level: 1, name: '1. בדיקת מעלית' })).toBeInTheDocument()
+    expect(screen.getByText('כל 12 חודשים')).toBeInTheDocument()
+    expect(screen.getByText('אחראי קודם')).toBeInTheDocument()
+    expect(screen.getByText('אחראי נוסף')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'עריכה' })).toBeNull()
+  })
+
+  it('the current cycle can be edited from its page', async () => {
+    renderPage(active, true, [current, previous], 2)
+    expect(await screen.findByRole('button', { name: 'עריכה' })).toBeInTheDocument()
+  })
+
+  it('from a past cycle, the report and the list of cycles are one click away', async () => {
+    const open = renderPage(active, true, [current, previous], 1)
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'חזרה לדוח' }))
+    expect(open).toHaveBeenLastCalledWith(null)
+    await u.click(screen.getByRole('button', { name: 'כל המחזורים' }))
+    expect(open).toHaveBeenLastCalledWith('all')
+  })
+
+  it('renewing the approval says clearly what was opened', async () => {
+    renderPage(active, true, [current, previous])
+    const next = { ...current, id: 3, cycle_no: 3, start_date: '2026-03-01', end_date: '2026-04-01' }
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'חידוש אישור' }))
+    reports.createCycle.mockResolvedValue(next)
+    reports.get.mockResolvedValue({ ...active, current_cycle: next, validity_color: 'green' })
+    reports.cycles.mockResolvedValue([next, current, previous])
+    const buttons = screen.getAllByRole('button', { name: 'חידוש אישור' })
+    await u.click(buttons.find((b) => b.closest('form')) ?? buttons[buttons.length - 1])
+    const message = await screen.findByRole('status')
+    expect(message).toHaveTextContent('האישור חודש')
+    expect(message).toHaveTextContent('3. בדיקת מעלית')
+    await waitFor(() => expect(message).toHaveFocus())
+    expect(screen.getByRole('button', { name: '3 מחזורים של בדיקת מעלית' })).toBeInTheDocument()
   })
 })
