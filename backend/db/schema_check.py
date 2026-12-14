@@ -105,7 +105,7 @@ _CONSTRAINT_MARKER = text(
 
 
 async def _migration_owned_mismatches(conn: AsyncConnection) -> list[str]:
-    """Every table / constraint a SQL migration owns must exist with its marker
+    """Every table / constraint / index a SQL migration owns must exist with its marker
     (backend/db/migration_owned.py); startup never creates them on an existing database."""
     problems: list[str] = []
     for m in MIGRATION_OWNED:
@@ -120,6 +120,11 @@ async def _migration_owned_mismatches(conn: AsyncConnection) -> list[str]:
                 problems.append(f"{table}.{constraint}: constraint is missing (run {m.path})")
             elif marker != m.marker:
                 problems.append(f"{table}.{constraint}: not created by {m.path} (marker '{m.marker}' missing)")
+        for index in m.indexes:
+            if not await _table_exists(conn, index):   # to_regclass finds any relation
+                problems.append(f"{index}: index is missing (run {m.path})")
+            elif (await conn.execute(_TABLE_MARKER, {"t": index})).scalar() != m.marker:
+                problems.append(f"{index}: not created by {m.path} (marker '{m.marker}' missing)")
     return problems
 
 
