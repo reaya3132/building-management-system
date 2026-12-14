@@ -103,6 +103,24 @@ describe('NotificationCenter page', () => {
     expect(notificationSubline(row(9, { type: 'task_message', body_preview: 'סוד' }))).toBe('השולחת · משימה רגילה')
   })
 
+  it('tints a row by its kind, read or not', async () => {
+    api.get.mockResolvedValue({
+      data: [
+        row(1, { type: 'task_assignment', read_at: '2026-11-17T09:00:00' }),
+        row(2, { type: 'general' }),
+        row(3, { type: 'task_message' }),
+        row(4, { type: 'task_date_changed' }),
+      ],
+      headers: {},
+    })
+    renderPage('/notifications?view=all')
+    const button = async (id: number) => (await screen.findByText(`עדכון ${id}`)).closest('button')!
+    expect(await button(1)).toHaveClass('bg-red-50')
+    expect(await button(2)).toHaveClass('bg-red-50')
+    expect(await button(3)).toHaveClass('bg-blue-50')
+    expect((await button(4)).className).not.toMatch(/(^| )bg-/)
+  })
+
   it('an empty view says so', async () => {
     api.get.mockResolvedValue({ data: [], headers: {} })
     renderPage()

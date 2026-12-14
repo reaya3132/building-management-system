@@ -18,6 +18,17 @@ export function notificationSubline(n: CenterNotification): string {
   return n.body_preview || where
 }
 
+const RED_ROW = 'bg-red-50 hover:bg-red-100 dark:bg-red-900/20 dark:hover:bg-red-900/30'
+const BLUE_ROW = 'bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/20 dark:hover:bg-blue-900/30'
+const PLAIN_ROW = 'hover:bg-gray-50 dark:hover:bg-gray-800/60'
+
+/** Row background by kind of update, read or not. */
+const ROW_TINT: Record<string, string> = {
+  task_assignment: RED_ROW,
+  general: RED_ROW,
+  task_message: BLUE_ROW,
+}
+
 interface Props {
   notification: CenterNotification
   selected: boolean
@@ -38,9 +49,10 @@ export default function NotificationListItem({ notification: n, selected, highli
         data-notification-id={n.id}
         data-highlighted={highlighted ? 'true' : undefined}
         className={cn(
-          'w-full text-right px-4 py-3 flex gap-3 items-start transition-colors',
-          'hover:bg-gray-50 dark:hover:bg-gray-800/60',
-          selected && 'bg-blue-50 dark:bg-blue-900/20',
+          'w-full text-right px-4 py-3 flex gap-3 items-start transition-colors border-r-4',
+          ROW_TINT[n.type] ?? PLAIN_ROW,
+          // A side stripe, so the selected row keeps the tint of its kind.
+          selected ? 'border-blue-600' : 'border-transparent',
           highlighted && 'ring-2 ring-inset ring-amber-400',
         )}
       >
