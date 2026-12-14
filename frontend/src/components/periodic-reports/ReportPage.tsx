@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Lock, Pencil, PlayCircle, RotateCcw, Trash2,
+  Archive, ArchiveRestore, CalendarPlus, CheckCircle2, Lock, Pencil, PlayCircle, RotateCcw, Trash2,
 } from 'lucide-react'
 import ConfirmationModal from '../ConfirmationModal'
 import { Field } from '../collection/CollectionModal'
@@ -16,15 +16,14 @@ import {
   reportState,
   reportsErrorMessage,
   UNIT_OPTIONS,
-  type HistoryEntry,
   type PeriodicityUnit,
   type PeriodicReport,
   type ReportCycle,
   type ReportInput,
 } from '../../lib/periodicReportsApi'
 import { Alert, CyclesButton, PRIMARY_BUTTON, ReportPlace, StateBadge, TEXT_BUTTON, Validity } from './reportUi'
-import { ActionBar, Card, LINK, PageShell, People, Row, Rows } from './pageParts'
-import { CyclesView, CycleView } from './CycleViews'
+import { ActionBar, Column, Details, LINK, Notices, PageShell, People, Row, Section } from './pageParts'
+import { CycleDetails, CyclesTable, cycleTitle } from './CycleViews'
 import { CompleteSetupDialog, CycleEditDialog, NewCycleDialog, ResumeTrackingDialog } from './ReportDialogs'
 
 interface Props {
@@ -41,21 +40,6 @@ interface Props {
   onOpenProject: () => void
   /** The report changed (or was deleted): the folder's list should refresh. */
   onChanged: () => void
-}
-
-const HISTORY_LABELS: Record<string, string> = {
-  created: 'הדוח נוצר',
-  updated: 'פרטי הדוח עודכנו',
-  setup_completed: 'ההגדרה הושלמה',
-  deleted: 'הדוח נמחק',
-  archived: 'הועבר לארכיון',
-  restored: 'שוחזר מהארכיון',
-  archived_with_folder: 'הועבר לארכיון יחד עם התיקייה',
-  restored_with_folder: 'שוחזר יחד עם התיקייה',
-  tracking_stopped: 'המעקב הופסק',
-  tracking_resumed: 'המעקב חודש',
-  cycle_created: 'נפתח מחזור חדש',
-  cycle_updated: 'המחזור הנוכחי עודכן',
 }
 
 type DialogName = 'setup' | 'cycle' | 'resume' | 'editCycle' | 'stop' | 'archive' | 'delete' | null
@@ -109,13 +93,15 @@ function changes(r: PeriodicReport, d: Draft): ReportInput {
 export default function ReportPage({ projectId, reportId, projectName, canManage, users, cyclesView, onCyclesView, onClose, onOpenProject, onChanged }: Props) {
   const [report, setReport] = useState<PeriodicReport | null>(null)
   const [cycles, setCycles] = useState<ReportCycle[]>([])
-  const [history, setHistory] = useState<HistoryEntry[] | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogName>(null)
+  /** The approval was just renewed: say so, and mark the new dates. */
+  const [renewed, setRenewed] = useState(false)
+  const renewedRef = useRef<HTMLDivElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
@@ -125,7 +111,6 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
       setReport(r)
       setDraft(draftOf(r))
       setCycles(c)
-      setHistory(null)
       setError(null)
     } catch (err) {
       setError(reportsErrorMessage(err, 'טעינת הדוח נכשלה'))
@@ -136,15 +121,23 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
 
   useEffect(() => { load() }, [load])
   useEffect(() => { headingRef.current?.focus() }, [reportId, cyclesView, loading])
+  useEffect(() => { setRenewed(false) }, [cyclesView])
+  // The button is at the bottom of the page and the message at its top: bring it into view.
+  useEffect(() => { if (renewed && dialog === null) renewedRef.current?.focus() }, [renewed, dialog])
 
   /** After a change: show the server's report, refresh cycles and the folder list. */
   const applied = async (r: PeriodicReport) => {
     setReport(r)
     setDraft(draftOf(r))
     setEditing(false)
+    setRenewed(false)
     setCycles(await periodicReportsApi.cycles(projectId, reportId).catch(() => cycles))
-    setHistory(null)
     onChanged()
+  }
+
+  const approvalRenewed = async (r: PeriodicReport) => {
+    await applied(r)
+    setRenewed(true)
   }
 
   const run = async (action: () => Promise<PeriodicReport | void>, fallback: string) => {
@@ -164,11 +157,16 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
   const userOptions = useMemo<ComboOption[]>(
     () => users.filter((u) => u.id !== draft?.primary).map((u) => ({ id: u.id, label: u.full_name })), [users, draft?.primary])
 
+  const toList = { label: 'חזרה לרשימה', onClick: onClose }
+  const toProject = { label: projectName ?? 'הפרויקט', onClick: onOpenProject }
+
   if (!report || !draft) {
     return (
-      <PageShell headingRef={headingRef} back={{ label: 'חזרה לרשימה', onClick: onClose }} projectName={projectName} onOpenProject={onOpenProject} title={loading ? 'טוען…' : 'הדוח'}>
+      <PageShell headingRef={headingRef} back={toList} crumbs={[toProject]} title={loading ? 'טוען…' : 'הדוח'}>
+        <Notices>
         {loading ? <div className="space-y-3">{[0, 1, 2].map((i) => <div key={i} className="h-16 rounded-xl bg-gray-100 dark:bg-gray-700 animate-pulse" />)}</div>
           : <Alert message={error} />}
+        </Notices>
       </PageShell>
     )
   }
@@ -183,12 +181,11 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
   const draftValid = draft.name.trim() !== '' && (report.lifecycle_state !== 'active' || draft.periodicityValue !== '')
 
   const saveDetails = () => run(() => periodicReportsApi.update(projectId, report.id, pending), 'שמירת הפרטים נכשלה')
-  const loadHistory = async () => {
-    try { setHistory(await periodicReportsApi.history(projectId, report.id)) } catch (err) { setError(reportsErrorMessage(err, 'טעינת ההיסטוריה נכשלה')) }
-  }
-
-  const notices = (
-    <>
+  const toReport = { label: 'חזרה לדוח', onClick: () => onCyclesView(null) }
+  const reportCrumbs = [toProject, { label: report.name, onClick: () => onCyclesView(null) }]
+  const place = <ReportPlace project={projectName} building={report.building?.name ?? null} />
+  const notices = (report.read_only || report.is_archived || error) && (
+    <Notices>
       {report.read_only && (
         <div className="flex items-center gap-2 rounded-lg bg-gray-100 dark:bg-gray-700/60 px-3 py-2 text-sm text-gray-700 dark:text-gray-200">
           <Lock className="h-4 w-4 flex-shrink-0" />התיקייה בארכיון: הדוח זמין לצפייה בלבד. כדי לבצע שינויים יש לשחזר את התיקייה.
@@ -200,7 +197,7 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
         </div>
       )}
       <Alert message={error} onDismiss={() => setError(null)} />
-    </>
+    </Notices>
   )
   const cycleDialog = current && (
     <CycleEditDialog isOpen={dialog === 'editCycle'} report={report} cycle={current} users={users}
@@ -209,9 +206,8 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
 
   if (cyclesView === 'all') {
     return (
-      <PageShell headingRef={headingRef} title="כל המחזורים" back={{ label: 'חזרה לדוח', onClick: () => onCyclesView(null) }}
-        projectName={projectName} onOpenProject={onOpenProject}>
-        <CyclesView report={report} projectName={projectName} cycles={cycles} onOpen={onCyclesView} />
+      <PageShell headingRef={headingRef} back={toReport} crumbs={reportCrumbs} title="כל המחזורים" eyebrow={report.name} subtitle={place}>
+        <Notices><CyclesTable reportName={report.name} cycles={cycles} onOpen={onCyclesView} /></Notices>
       </PageShell>
     )
   }
@@ -219,14 +215,22 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
   if (cyclesView !== null) {
     const cycle = cycles.find((c) => c.id === cyclesView)
     return (
-      <PageShell headingRef={headingRef} title={cycle ? `מחזור ${cycle.cycle_no}` : 'המחזור לא נמצא'}
-        back={{ label: 'חזרה לכל המחזורים', onClick: () => onCyclesView('all') }} projectName={projectName} onOpenProject={onOpenProject}>
+      <PageShell headingRef={headingRef} back={toReport}
+        crumbs={[...reportCrumbs, { label: 'כל המחזורים', onClick: () => onCyclesView('all') }]}
+        title={cycle ? cycleTitle(cycle.cycle_no, report.name) : 'המחזור לא נמצא'} subtitle={place}
+        badges={cycle && (
+          <span className={cn('rounded-full px-3 py-1 text-sm font-medium', cycle.is_current
+            ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
+            : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300')}>
+            {cycle.is_current ? 'נוכחי' : 'קודם'}
+          </span>
+        )}>
         {notices}
-        {cycle && <CycleView report={report} projectName={projectName} cycle={cycle} onOpenReport={() => onCyclesView(null)} />}
+        {cycle && <CycleDetails cycle={cycle} />}
         {cycle?.is_current && editable && (
           <ActionBar label="פעולות על המחזור">
             <button type="button" className={TEXT_BUTTON} disabled={busy} onClick={() => setDialog('editCycle')}>
-              <Pencil className="h-4 w-4" />עריכת המחזור
+              <Pencil className="h-4 w-4" />עריכה
             </button>
           </ActionBar>
         )}
@@ -236,14 +240,39 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
   }
 
   return (
-    <PageShell headingRef={headingRef} title={report.name} eyebrow={report.report_type.name}
-      back={{ label: 'חזרה לרשימה', onClick: onClose }} projectName={projectName} onOpenProject={onOpenProject}
-      aside={!editing && <CyclesButton count={cycles.length} reportName={report.name} onClick={() => onCyclesView('all')} />}>
+    <PageShell headingRef={headingRef} back={toList} crumbs={[toProject]} title={report.name} eyebrow={report.report_type.name}
+      subtitle={place}
+      badges={(
+        <span className="flex flex-wrap items-center gap-3">
+          <StateBadge state={state} />
+          {report.validity_color && !expired && <Validity color={report.validity_color} withLabel />}
+          {expired && <span className="rounded-full bg-red-600 px-3 py-0.5 text-sm font-semibold text-white">תוקף הדוח פג</span>}
+        </span>
+      )}
+      actions={!editing && <CyclesButton count={cycles.length} reportName={report.name} onClick={() => onCyclesView('all')} />}>
+      {renewed && current && (
+        <Notices>
+          <div ref={renewedRef} role="status" tabIndex={-1}
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900 outline-none dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+            <CheckCircle2 className="h-6 w-6 flex-shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="font-bold">האישור חודש</p>
+              <p className="text-sm">
+                נפתח {cycleTitle(current.cycle_no, report.name)}, מתאריך {formatDate(current.start_date)}
+                {current.end_date ? ` עד ${formatDate(current.end_date)}` : ''}. האישור הקודם נשמר ברשימת המחזורים.
+              </p>
+            </div>
+            <button type="button" className={LINK} onClick={() => onCyclesView('all')}>לכל המחזורים</button>
+            <button type="button" className={LINK} onClick={() => setRenewed(false)}>סגירה</button>
+          </div>
+        </Notices>
+      )}
       {notices}
       {editing && editable ? (
-        <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (dirty && draftValid && !busy) saveDetails() }}>
-          <Card title="עריכת פרטי הדוח">
-            <div className="max-w-3xl space-y-4 px-5 py-5">
+        <form onSubmit={(e) => { e.preventDefault(); if (dirty && draftValid && !busy) saveDetails() }}>
+          <Section title="עריכת הדוח">
+            <div className="grid gap-x-10 gap-y-4 lg:grid-cols-2">
+              <div className="space-y-4">
                 <Field label="שם" required>
                   <input className={FIELD_CLASS} value={draft.name} maxLength={255}
                     onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
@@ -256,6 +285,8 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
                   <textarea className={cn(FIELD_CLASS, 'min-h-[5rem]')} value={draft.details} maxLength={5000}
                     onChange={(e) => setDraft({ ...draft, details: e.target.value })} />
                 </Field>
+              </div>
+              <div className="space-y-4">
                 {report.lifecycle_state !== 'inactive' && (
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="מחזוריות: כל" required={report.lifecycle_state === 'active'}>
@@ -272,7 +303,7 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
                   </div>
                 )}
                 {report.lifecycle_state === 'active' && pending.periodicity !== undefined && (
-                  <p className="-mt-2 text-xs text-gray-500 dark:text-gray-400">שינוי המחזוריות יחול על מחזורים עתידיים בלבד.</p>
+                  <p className="-mt-2 text-xs text-gray-500 dark:text-gray-400">שינוי המחזוריות יחול מחידוש האישור הבא.</p>
                 )}
                 <Field label="ימי תזכורת לפני תאריך הסיום">
                   <input type="number" min={1} max={180} inputMode="numeric" className={FIELD_CLASS} value={draft.reminderDays}
@@ -288,12 +319,13 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
                     )}
                   </select>
                 </Field>
-              <SearchableMultiSelect label="אחראים נוספים" options={userOptions}
-                selectedIds={draft.extra.filter((id) => id !== draft.primary)}
-                onChange={(ids) => setDraft({ ...draft, extra: ids })} placeholder="בחירת אחראים" emptyText="אין משתמשים" />
-              <p className="text-xs text-gray-500 dark:text-gray-400">שינוי באחראים כאן יחול על מחזורים חדשים בלבד.</p>
+                <SearchableMultiSelect label="אחראים נוספים" options={userOptions}
+                  selectedIds={draft.extra.filter((id) => id !== draft.primary)}
+                  onChange={(ids) => setDraft({ ...draft, extra: ids })} placeholder="בחירת אחראים" emptyText="אין משתמשים" />
+                <p className="text-xs text-gray-500 dark:text-gray-400">שינוי באחראים כאן יחול מחידוש האישור הבא.</p>
+              </div>
             </div>
-          </Card>
+          </Section>
           <ActionBar label="שמירת העריכה">
             <button type="button" className={TEXT_BUTTON} disabled={busy}
               onClick={() => { setDraft(draftOf(report)); setError(null); setEditing(false) }}>ביטול</button>
@@ -304,24 +336,12 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
         </form>
       ) : (
         <>
-          <Card>
-            <div className="space-y-4 px-5 py-4">
-              <ReportPlace project={projectName} building={report.building?.name ?? null} />
-              <div className="flex flex-wrap items-center gap-3">
-                <StateBadge state={state} />
-                {report.validity_color && <Validity color={report.validity_color} withLabel />}
-              </div>
-              {expired && (
-                <div role="status" className="flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2.5 text-sm font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
-                  <AlertTriangle className="h-4 w-4 flex-shrink-0" aria-hidden />תוקף הדוח פג
-                </div>
-              )}
-            </div>
-            <Rows label="תאריכים ומחזוריות">
+          <Details>
+            <Column label="תוקף">
               <Row label="תאריך התחלה">{formatDate(current?.start_date ?? null)}</Row>
               <Row label="תאריך סיום">
                 <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span className={expired ? 'font-semibold text-red-600 dark:text-red-400' : undefined}>
+                  <span className={expired ? 'font-bold text-red-600 dark:text-red-400' : undefined}>
                     {current ? (current.end_date ? formatDate(current.end_date) : 'ללא תאריך סיום') : '—'}
                   </span>
                   {editable && report.lifecycle_state === 'active' && !stopped && (
@@ -338,48 +358,25 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
               <Row label="מחזור נוכחי">
                 {current ? (
                   <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <button type="button" className={LINK} onClick={() => onCyclesView(current.id)}>מחזור {current.cycle_no}</button>
+                    <span>{cycleTitle(current.cycle_no, report.name)}</span>
                     {editable && <button type="button" className={LINK} disabled={busy} onClick={() => setDialog('editCycle')}>עריכת המחזור</button>}
                   </span>
-                ) : report.lifecycle_state === 'preparation' ? 'המחזור הראשון ייפתח בהשלמת ההגדרה' : '—'}
+                ) : report.lifecycle_state === 'preparation' ? 'ייפתח בהשלמת ההגדרה' : '—'}
               </Row>
-              <Row label="תזכורת (ימים)">{report.reminder_days ?? '—'}</Row>
-            </Rows>
-            <Rows label="אחראים">
+            </Column>
+            <Column label="אחראים ויצירה">
               <Row label="אחראי ראשי"><People people={report.primary_assignee ? [report.primary_assignee] : []} /></Row>
               <Row label="אחראים נוספים"><People people={report.assignees} /></Row>
-            </Rows>
-            <Rows label="יצירת הדוח">
-              <Row label="נוצר בתאריך">{formatDateTime(report.created_at)}</Row>
-              <Row label="נוצר על ידי">{report.created_by?.full_name ?? '—'}</Row>
-              {report.activated_at && <Row label="ההגדרה הושלמה">{formatDateTime(report.activated_at)}</Row>}
-            </Rows>
-          </Card>
-
-          <Card title="פרטים">
-            {report.description || report.details ? (
-              <div className="space-y-4 whitespace-pre-wrap break-words px-5 py-4 text-[15px] text-gray-900 dark:text-white">
-                {report.description && <p>{report.description}</p>}
-                {report.details && <p>{report.details}</p>}
-              </div>
-            ) : <p className="px-5 py-4 text-sm text-gray-500 dark:text-gray-400">לא הוזנו פרטים.</p>}
-          </Card>
-
-          <Card title="היסטוריה" action={(
-            <button type="button" className={LINK} aria-expanded={history !== null}
-              onClick={() => (history === null ? loadHistory() : setHistory(null))}>{history === null ? 'הצגה' : 'הסתרה'}</button>
-          )}>
-            {history !== null && (history.length === 0 ? <p className="px-5 py-4 text-sm text-gray-500">אין רשומות.</p> : (
-              <ol className="space-y-3 px-5 py-4">
-                {history.map((h) => (
-                  <li key={h.id} className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-                    <span className="text-gray-900 dark:text-white">{HISTORY_LABELS[h.action] ?? h.action}</span>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">{h.user_name ?? 'מערכת'} · {formatDateTime(h.created_at)}</span>
-                  </li>
-                ))}
-              </ol>
-            ))}
-          </Card>
+              <Row label="תזכורת">{report.reminder_days ? `${report.reminder_days} ימים לפני הסיום` : 'ללא'}</Row>
+              <Row label="נוצר">{formatDateTime(report.created_at)}{report.created_by ? ` · ${report.created_by.full_name}` : ''}</Row>
+            </Column>
+          </Details>
+          {(report.description || report.details) && (
+            <dl aria-label="תיאור" className="divide-y divide-gray-100 dark:divide-gray-700">
+              {report.description && <Row label="תיאור"><span className="whitespace-pre-wrap font-normal leading-relaxed">{report.description}</span></Row>}
+              {report.details && <Row label="פרטים נוספים"><span className="whitespace-pre-wrap font-normal leading-relaxed">{report.details}</span></Row>}
+            </dl>
+          )}
 
           {canManage && !report.read_only && (
             <ActionBar label="פעולות על הדוח">
@@ -410,7 +407,7 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
                   )}
                   {report.lifecycle_state === 'active' && !stopped && (
                     <button type="button" className={PRIMARY_BUTTON} disabled={busy} onClick={() => setDialog('cycle')}>
-                      <CalendarPlus className="h-4 w-4" />מחזור חדש
+                      <CalendarPlus className="h-4 w-4" />חידוש אישור
                     </button>
                   )}
                   {report.lifecycle_state === 'active' && stopped && (
@@ -426,7 +423,7 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
       )}
 
       <CompleteSetupDialog isOpen={dialog === 'setup'} report={report} onClose={() => setDialog(null)} onDone={applied} />
-      <NewCycleDialog isOpen={dialog === 'cycle'} report={report} onClose={() => setDialog(null)} onDone={applied} />
+      <NewCycleDialog isOpen={dialog === 'cycle'} report={report} onClose={() => setDialog(null)} onDone={approvalRenewed} />
       <ResumeTrackingDialog isOpen={dialog === 'resume'} report={report} onClose={() => setDialog(null)} onDone={applied} />
       {cycleDialog}
       <ConfirmationModal isOpen={dialog === 'stop'} onClose={() => setDialog(null)} variant="warning" loading={busy}

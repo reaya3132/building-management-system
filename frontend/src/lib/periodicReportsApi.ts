@@ -441,7 +441,7 @@ const ERROR_CODES: Record<string, string> = {
   not_active: 'הפעולה אפשרית רק לדוח פעיל.',
   already_stopped: 'המעקב כבר הופסק.',
   not_stopped: 'המעקב אינו מופסק.',
-  tracking_stopped: 'המעקב מופסק. יש לחדש אותו כדי לפתוח מחזור חדש.',
+  tracking_stopped: 'המעקב מופסק. יש לחדש אותו כדי לחדש את האישור.',
   end_date_required: 'יש להזין תאריך סיום. רק הפסקת מעקב מסירה אותו.',
   no_end_date: 'למחזור הזה אין תאריך סיום.',
   end_before_start: 'תאריך הסיום אינו יכול להיות לפני תאריך ההתחלה.',

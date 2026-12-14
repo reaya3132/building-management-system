@@ -156,7 +156,7 @@ describe('ReportPage', () => {
     const actions = within(toolbar()!)
     expect(actions.getByRole('button', { name: /השלמת הגדרה/ })).toBeInTheDocument()
     expect(actions.getByRole('button', { name: /מחיקה/ })).toBeInTheDocument()
-    expect(actions.queryByRole('button', { name: /מחזור חדש/ })).toBeNull()
+    expect(actions.queryByRole('button', { name: /חידוש אישור/ })).toBeNull()
   })
 
   it('offers a new cycle and stop tracking for an active, tracked report', async () => {
@@ -165,7 +165,7 @@ describe('ReportPage', () => {
     renderPage(report({ lifecycle_state: 'active', periodicity: { value: 1, unit: 'month' }, current_cycle: cycle, validity_color: 'green' }))
     await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     const actions = within(toolbar()!)
-    expect(actions.getByRole('button', { name: /מחזור חדש/ })).toBeInTheDocument()
+    expect(actions.getByRole('button', { name: /חידוש אישור/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'הפסקת מעקב' })).toBeInTheDocument()
     expect(actions.queryByRole('button', { name: /מחיקה/ })).toBeNull()
     expect(screen.getAllByText('בתוקף').length).toBeGreaterThan(0)
@@ -228,26 +228,54 @@ describe('the pages of the cycles', () => {
     await u.click(await screen.findByRole('button', { name: '2 מחזורים של בדיקת מעלית' }))
     expect(open).toHaveBeenCalledWith('all')
     expect(screen.getByText('תוקף הדוח פג')).toBeInTheDocument()
+    expect(screen.queryByText('1. בדיקת מעלית')).toBeNull()   // past cycles are only on their own page
+    expect(reports.history).not.toHaveBeenCalled()
   })
 
   it('the cycles page opens a previous cycle', async () => {
     const open = renderPage(active, true, [current, previous], 'all')
     const u = userEvent.setup()
-    await u.click(await screen.findByRole('button', { name: 'מחזור 1' }))
+    await u.click(await screen.findByRole('button', { name: '1. בדיקת מעלית' }))
     expect(open).toHaveBeenCalledWith(1)
   })
 
   it('a previous cycle is a full page with its own details, view only', async () => {
     renderPage(active, true, [current, previous], 1)
-    expect(await screen.findByRole('heading', { level: 1, name: 'מחזור 1' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '1. בדיקת מעלית' })).toBeInTheDocument()
     expect(screen.getByText('כל 12 חודשים')).toBeInTheDocument()
     expect(screen.getByText('אחראי קודם')).toBeInTheDocument()
     expect(screen.getByText('אחראי נוסף')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /עריכת המחזור/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'עריכה' })).toBeNull()
   })
 
   it('the current cycle can be edited from its page', async () => {
     renderPage(active, true, [current, previous], 2)
-    expect(await screen.findByRole('button', { name: /עריכת המחזור/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'עריכה' })).toBeInTheDocument()
+  })
+
+  it('from a past cycle, the report and the list of cycles are one click away', async () => {
+    const open = renderPage(active, true, [current, previous], 1)
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'חזרה לדוח' }))
+    expect(open).toHaveBeenLastCalledWith(null)
+    await u.click(screen.getByRole('button', { name: 'כל המחזורים' }))
+    expect(open).toHaveBeenLastCalledWith('all')
+  })
+
+  it('renewing the approval says clearly what was opened', async () => {
+    renderPage(active, true, [current, previous])
+    const next = { ...current, id: 3, cycle_no: 3, start_date: '2026-03-01', end_date: '2026-04-01' }
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'חידוש אישור' }))
+    reports.createCycle.mockResolvedValue(next)
+    reports.get.mockResolvedValue({ ...active, current_cycle: next, validity_color: 'green' })
+    reports.cycles.mockResolvedValue([next, current, previous])
+    const buttons = screen.getAllByRole('button', { name: 'חידוש אישור' })
+    await u.click(buttons.find((b) => b.closest('form')) ?? buttons[buttons.length - 1])
+    const message = await screen.findByRole('status')
+    expect(message).toHaveTextContent('האישור חודש')
+    expect(message).toHaveTextContent('3. בדיקת מעלית')
+    await waitFor(() => expect(message).toHaveFocus())
+    expect(screen.getByRole('button', { name: '3 מחזורים של בדיקת מעלית' })).toBeInTheDocument()
   })
 })
