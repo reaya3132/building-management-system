@@ -27,6 +27,11 @@ from backend.models.checklist_item import ChecklistItem
 from backend.models.periodic_report import LifecycleState, PeriodicReport, ReportCycle
 from backend.models.project import Project
 from backend.models.report_folder import ReportFolder
+from backend.services.report_document_service import (
+    cycle_document_counts,
+    is_missing_document,
+    past_cycles_missing_documents,
+)
 from backend.services.report_periods import ValidityColor, today_il, validity_color
 
 
@@ -84,6 +89,8 @@ class OverviewRow:
     periodicity_value: int | None = None
     periodicity_unit: str | None = None
     cycle_count: int = 0
+    missing_document: bool = False       # in the current cycle
+    past_cycles_missing_documents: int = 0
 
 
 @dataclass
@@ -148,11 +155,14 @@ class ReportOverviewService:
         found = (await self.db.execute(stmt)).all()
         cycles = await self._current_cycles([r[0].id for r in found])
         cycle_counts = await self._cycle_counts([r[0].id for r in found])
+        document_counts = await cycle_document_counts(self.db, [c.id for c in cycles.values()])
+        past_missing = await past_cycles_missing_documents(self.db, [r[0] for r in found], cycles)
         rows = []
         for report, folder_name, pid, pname, bname, tname in found:
             cycle = cycles.get(report.id)
             state = ARCHIVED_STATE if report.archived_at is not None else report.lifecycle_state
             stopped = report.tracking_stopped_at is not None
+            documents = document_counts.get(cycle.id, 0) if cycle else 0
             end = cycle.end_date if cycle else None
             bucket = report_bucket(state, stopped, end, report.reminder_days, today)
             rows.append(OverviewRow(
@@ -163,7 +173,9 @@ class ReportOverviewService:
                 cycle_start=cycle.start_date if cycle else None, cycle_end=end, bucket=bucket,
                 days_to_end=(end - today).days if end is not None else None,
                 periodicity_value=report.periodicity_value, periodicity_unit=report.periodicity_unit,
-                cycle_count=cycle_counts.get(report.id, 0)))
+                cycle_count=cycle_counts.get(report.id, 0),
+                missing_document=cycle is not None and is_missing_document(report, documents),
+                past_cycles_missing_documents=past_missing.get(report.id, 0)))
         return rows
 
     async def list_reports(self, project_ids: set[int] | None, f: OverviewFilters, *, sort: str,

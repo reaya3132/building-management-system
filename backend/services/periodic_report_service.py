@@ -124,7 +124,8 @@ class PeriodicReportService:
         stmt = (select(PeriodicReport, ReportFolder).join(ReportFolder, ReportFolder.id == PeriodicReport.folder_id)
                 .where(PeriodicReport.id == report_id, ReportFolder.project_id == project_id))
         if for_update:
-            stmt = stmt.with_for_update(of=PeriodicReport)
+            # under the lock the row is read again, also when this session already has it
+            stmt = stmt.with_for_update(of=PeriodicReport).execution_options(populate_existing=True)
         row = (await self.db.execute(stmt)).first()
         if row is None:
             raise HTTPException(status_code=404, detail="Report not found")
@@ -197,6 +198,12 @@ class PeriodicReportService:
             return {}
         return {b.id: b for b in (await self.db.execute(select(Building).where(Building.id.in_(ids)))).scalars()}
 
+    async def reports_by_id(self, ids: set[int]) -> dict[int, PeriodicReport]:
+        if not ids:
+            return {}
+        return {r.id: r for r in (await self.db.execute(
+            select(PeriodicReport).where(PeriodicReport.id.in_(ids)))).scalars()}
+
     async def folders_by_id(self, ids: set[int]) -> dict[int, ReportFolder]:
         if not ids:
             return {}
@@ -263,7 +270,7 @@ class PeriodicReportService:
     # ── edit ─────────────────────────────────────────────────────────────────
 
     async def update(self, project_id: int, report_id: int, data: ReportUpdate) -> PeriodicReport:
-        report, folder = await self._writable(project_id, report_id)
+        report, folder = await self.writable(project_id, report_id)
         sent = data.model_fields_set
         before: dict = {}
         after: dict = {}
@@ -313,7 +320,7 @@ class PeriodicReportService:
         return report
 
     async def complete_setup(self, project_id: int, report_id: int, data: CompleteSetup) -> PeriodicReport:
-        report, _folder = await self._writable(project_id, report_id)
+        report, _folder = await self.writable(project_id, report_id)
         if report.lifecycle_state != LifecycleState.PREPARATION:
             raise report_error(409, "not_in_preparation", "Setup was already completed")
         if report.periodicity_value is not None:
@@ -333,7 +340,7 @@ class PeriodicReportService:
         return report
 
     async def delete_report(self, project_id: int, report_id: int) -> None:
-        report, _folder = await self._writable(project_id, report_id)
+        report, _folder = await self.writable(project_id, report_id)
         if report.lifecycle_state != LifecycleState.PREPARATION:
             raise report_error(409, "not_in_preparation",
                                "Only a report in preparation can be deleted; archive it instead")
@@ -372,7 +379,7 @@ class PeriodicReportService:
     # ── tracking and cycles ──────────────────────────────────────────────────
 
     async def stop_tracking(self, project_id: int, report_id: int) -> PeriodicReport:
-        report, _folder = await self._writable(project_id, report_id)
+        report, _folder = await self.writable(project_id, report_id)
         if report.lifecycle_state != LifecycleState.ACTIVE:
             raise report_error(409, "not_active", "Only an active report has tracking to stop")
         if report.tracking_stopped_at is not None:
@@ -387,7 +394,7 @@ class PeriodicReportService:
         return report
 
     async def resume_tracking(self, project_id: int, report_id: int, data: ResumeTracking) -> PeriodicReport:
-        report, _folder = await self._writable(project_id, report_id)
+        report, _folder = await self.writable(project_id, report_id)
         if report.tracking_stopped_at is None:
             raise report_error(409, "not_stopped", "Tracking is not stopped")
         current = await self._current_cycle(report.id)
@@ -409,7 +416,7 @@ class PeriodicReportService:
         return report
 
     async def create_cycle(self, project_id: int, report_id: int, data: NewCycle) -> ReportCycle:
-        report, _folder = await self._writable(project_id, report_id)
+        report, _folder = await self.writable(project_id, report_id)
         if report.lifecycle_state != LifecycleState.ACTIVE:
             raise report_error(409, "not_active", "New cycles are created only for an active report")
         if report.tracking_stopped_at is not None:
@@ -424,7 +431,7 @@ class PeriodicReportService:
         return cycle
 
     async def update_cycle(self, project_id: int, report_id: int, cycle_id: int, data: CycleUpdate) -> ReportCycle:
-        report, _folder = await self._writable(project_id, report_id)
+        report, _folder = await self.writable(project_id, report_id)
         current = await self._current_cycle(report.id)
         if current.id != cycle_id:
             exists = await self.db.scalar(select(ReportCycle.id).where(ReportCycle.id == cycle_id,
@@ -498,11 +505,11 @@ class PeriodicReportService:
 
     # ── helpers ──────────────────────────────────────────────────────────────
 
-    async def _writable(self, project_id: int, report_id: int) -> tuple[PeriodicReport, ReportFolder]:
-        """Lock the report for a change: the folder must not be archived, the report not
-        archived, the project active."""
+    async def writable(self, project_id: int, report_id: int, *, lock: bool = True) -> tuple[PeriodicReport, ReportFolder]:
+        """The report, locked for a change (``lock=False``: only checked): the folder must not
+        be archived, the report not archived, the project active."""
         project = await self.folders.get_parent_project(project_id, for_write=True)
-        report, folder = await self.get(project_id, report_id, for_update=True)
+        report, folder = await self.get(project_id, report_id, for_update=lock)
         self._ensure_folder_writable(folder, project)
         if report.archived_at is not None:
             raise report_error(409, "report_archived", "An archived report cannot be changed; restore it first")

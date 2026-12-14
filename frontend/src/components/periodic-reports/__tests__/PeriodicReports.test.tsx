@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Provider } from 'react-redux'
 import { MemoryRouter } from 'react-router-dom'
@@ -12,7 +12,7 @@ import type { PeriodicReport, ReportTypeOption } from '../../../lib/periodicRepo
 const reports = vi.hoisted(() => ({
   options: vi.fn(), list: vi.fn(), create: vi.fn(), get: vi.fn(), update: vi.fn(), remove: vi.fn(),
   completeSetup: vi.fn(), archive: vi.fn(), restore: vi.fn(), stopTracking: vi.fn(), resumeTracking: vi.fn(),
-  cycles: vi.fn(), createCycle: vi.fn(), updateCycle: vi.fn(), history: vi.fn(),
+  cycles: vi.fn(), createCycle: vi.fn(), updateCycle: vi.fn(), history: vi.fn(), cycleDocuments: vi.fn(),
 }))
 
 vi.mock('../../../lib/periodicReportsApi', async (importOriginal) => ({
@@ -30,7 +30,13 @@ import AddReportsModal from '../AddReportsModal'
 import ReportPage from '../ReportPage'
 import { Sidebar } from '../../ui/Sidebar'
 
-beforeEach(() => vi.clearAllMocks())
+const documents = { list: vi.fn(), upload: vi.fn(), remove: vi.fn() }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  documents.list.mockResolvedValue([])
+  reports.cycleDocuments.mockReturnValue(documents)
+})
 
 // ── the menu item ──────────────────────────────────────────────────────────────
 
@@ -160,7 +166,7 @@ function report(overrides: Partial<PeriodicReport> = {}): PeriodicReport {
     id: 11, project_id: 9, folder_id: 4, name: 'בדיקת מעלית', description: null, details: null,
     report_type: { id: 7, name: 'בדיקת מעלית', is_archived: false }, building: { id: 2, name: 'בניין ב' },
     lifecycle_state: 'preparation', periodicity: null, reminder_days: null, primary_assignee: null, assignees: [],
-    current_cycle: null, validity_color: null, is_archived: false, archived_at: null, archived_by: null, archive_source: null,
+    current_cycle: null, missing_document: false, past_cycles_missing_documents: 0, validity_color: null, is_archived: false, archived_at: null, archived_by: null, archive_source: null,
     tracking_stopped_at: null, tracking_stopped_by: null, activated_at: null, activated_by: null, read_only: false,
     created_at: '2026-12-01T08:00:00Z', created_by: null, ...overrides,
   }
@@ -190,7 +196,7 @@ describe('ReportPage', () => {
 
   it('offers a new cycle and stop tracking for an active, tracked report', async () => {
     const cycle = { id: 1, cycle_no: 1, start_date: '2026-01-01', end_date: '2026-02-01', periodicity: { value: 1, unit: 'month' as const },
-      supplier_id: null, primary_assignee: null, assignees: [], is_current: true, created_at: '2026-01-01T00:00:00Z', created_by: null }
+      supplier_id: null, primary_assignee: null, assignees: [], is_current: true, document_count: 0, missing_document: false, created_at: '2026-01-01T00:00:00Z', created_by: null }
     renderPage(report({ lifecycle_state: 'active', periodicity: { value: 1, unit: 'month' }, current_cycle: cycle, validity_color: 'green' }))
     await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     const actions = within(toolbar()!)
@@ -245,7 +251,7 @@ describe('ReportPage', () => {
 })
 
 describe('the pages of the cycles', () => {
-  const base = { periodicity: { value: 1, unit: 'month' as const }, supplier_id: null, assignees: [], created_by: null }
+  const base = { periodicity: { value: 1, unit: 'month' as const }, supplier_id: null, assignees: [], document_count: 0, missing_document: false, created_by: null }
   const current = { ...base, id: 2, cycle_no: 2, start_date: '2026-02-01', end_date: '2026-03-01', primary_assignee: null, is_current: true, created_at: '2026-02-01T00:00:00Z' }
   const previous = { ...base, id: 1, cycle_no: 1, start_date: '2025-02-01', end_date: '2026-02-01', periodicity: { value: 12, unit: 'month' as const },
     primary_assignee: { id: 5, full_name: 'אחראי קודם' }, assignees: [{ id: 6, full_name: 'אחראי נוסף' }], is_current: false, created_at: '2025-02-01T00:00:00Z' }
@@ -291,6 +297,55 @@ describe('the pages of the cycles', () => {
     expect(open).toHaveBeenLastCalledWith('all')
   })
 
+  it('shows the documents of the current cycle, and says when one is missing', async () => {
+    renderPage({ ...active, missing_document: true }, true, [current, previous])
+    await waitFor(() => expect(screen.getAllByText('חסר מסמך')).toHaveLength(2))   // beside the state and in the section
+    expect(reports.cycleDocuments).toHaveBeenLastCalledWith(9, 11, 2)
+    expect(screen.getByRole('button', { name: 'העלאת מסמכים' })).toBeInTheDocument()
+  })
+
+  it('a past cycle has its own documents, and a viewer only looks', async () => {
+    renderPage({ ...active, missing_document: true }, false, [current, previous], 1)
+    expect(await screen.findByRole('region', { name: 'מסמכים' })).toBeInTheDocument()
+    expect(reports.cycleDocuments).toHaveBeenLastCalledWith(9, 11, 1)
+    expect(screen.queryByText('חסר מסמך')).toBeNull()               // this cycle is not the one missing it
+    expect(screen.queryByRole('button', { name: 'העלאת מסמכים' })).toBeNull()
+  })
+
+  it('marks past cycles without a document: beside the clock, in the list and on the cycle page', async () => {
+    const past = { ...previous, missing_document: true }
+    const r = { ...active, past_cycles_missing_documents: 1 }
+    renderPage(r, true, [current, past])
+    expect(await screen.findByRole('img', { name: 'במחזור קודם אחד חסר מסמך' })).toBeInTheDocument()
+    expect(screen.queryByText('חסר מסמך')).toBeNull()               // the current cycle is fine
+    cleanup()
+    renderPage(r, true, [current, past], 'all')
+    const row = await screen.findByRole('row', { name: /1\. בדיקת מעלית/ })
+    expect(within(row).getByRole('img', { name: 'חסר מסמך' })).toBeInTheDocument()
+    expect(screen.getAllByRole('img', { name: 'חסר מסמך' })).toHaveLength(1)
+    cleanup()
+    renderPage(r, true, [current, past], 1)
+    await waitFor(() => expect(screen.getAllByText('חסר מסמך')).toHaveLength(2))
+  })
+
+  it('a report in preparation has no documents section', async () => {
+    renderPage(report())
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.queryByRole('region', { name: 'מסמכים' })).toBeNull()
+  })
+
+  it('an upload refreshes the counts of the report', async () => {
+    renderPage({ ...active, missing_document: true }, true, [current, previous])
+    const u = userEvent.setup()
+    await screen.findByRole('button', { name: 'העלאת מסמכים' })
+    reports.get.mockResolvedValue({ ...active, missing_document: false })
+    documents.upload.mockResolvedValue([])
+    documents.list.mockResolvedValue([{ id: 1, file_name: 'אישור.pdf', preview_url: '/p', download_url: '/d', uploaded_at: '2026-02-01T08:00:00Z', uploaded_by: null }])
+    await u.upload(screen.getByLabelText('בחירת קבצים: מסמכים'), new File(['x'], 'אישור.pdf', { type: 'application/pdf' }))
+    expect(await screen.findByRole('button', { name: 'אישור.pdf' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('חסר מסמך')).toBeNull())
+  })
+
   it('renewing the approval says clearly what was opened', async () => {
     renderPage(active, true, [current, previous])
     const next = { ...current, id: 3, cycle_no: 3, start_date: '2026-03-01', end_date: '2026-04-01' }
@@ -304,6 +359,7 @@ describe('the pages of the cycles', () => {
     const message = await screen.findByRole('status')
     expect(message).toHaveTextContent('האישור חודש')
     expect(message).toHaveTextContent('3. בדיקת מעלית')
+    expect(within(message).getByRole('button', { name: 'צירוף מסמך' })).toBeInTheDocument()
     await waitFor(() => expect(message).toHaveFocus())
     expect(screen.getByRole('button', { name: '3 מחזורים של בדיקת מעלית' })).toBeInTheDocument()
   })

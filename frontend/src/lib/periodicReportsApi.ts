@@ -1,6 +1,7 @@
 import { useSelector } from 'react-redux'
 import api from './api'
 import { extractErrorMessage } from './apiError'
+import { documentsSource } from './documentsApi'
 import type { RootState } from '../store'
 import { NO_PROJECT_ROLES } from '../store/slices/permissionsSlice'
 
@@ -110,6 +111,9 @@ export interface ReportCycle {
   primary_assignee: RefUser | null
   assignees: RefUser[]
   is_current: boolean
+  document_count: number
+  /** An active periodic report, and no document in this cycle (display only). */
+  missing_document: boolean
   created_at: string
   created_by: RefUser | null
 }
@@ -129,6 +133,9 @@ export interface PeriodicReport {
   primary_assignee: RefUser | null
   assignees: RefUser[]
   current_cycle: ReportCycle | null
+  /** Of the current cycle. */
+  missing_document: boolean
+  past_cycles_missing_documents: number
   validity_color: ValidityColor | null
   is_archived: boolean
   archived_at: string | null
@@ -257,6 +264,9 @@ export const periodicReportsApi = {
     api.post<ReportCycle>(`${reportBase(projectId)}/${reportId}/cycles`, body).then((r) => r.data),
   updateCycle: (projectId: number, reportId: number, cycleId: number, input: CycleInput) =>
     api.put<ReportCycle>(`${reportBase(projectId)}/${reportId}/cycles/${cycleId}`, input).then((r) => r.data),
+  /** The documents of one cycle, the current one or a past one. */
+  cycleDocuments: (projectId: number, reportId: number, cycleId: number) =>
+    documentsSource(`${reportBase(projectId)}/${reportId}/cycles/${cycleId}/documents`),
   history: (projectId: number, reportId: number) =>
     api.get<HistoryEntry[]>(`${reportBase(projectId)}/${reportId}/history`).then((r) => r.data),
 }
@@ -289,6 +299,9 @@ export interface OverviewRow {
   periodicity_value: number | null
   periodicity_unit: PeriodicityUnit | null
   cycle_count: number
+  /** Of the current cycle. */
+  missing_document: boolean
+  past_cycles_missing_documents: number
 }
 
 export interface OverviewPage {
@@ -440,6 +453,8 @@ const ERROR_CODES: Record<string, string> = {
   no_previous_end_date: 'למחזור הקודם אין תאריך סיום. יש לבחור היום או תאריך.',
   historical_cycle: 'אפשר לערוך רק את המחזור הנוכחי.',
   no_cycle: 'לדוח אין מחזור.',
+  file_required: 'לא נבחר קובץ.',
+  too_many_files: 'אפשר להעלות עד 10 קבצים בפעם אחת.',
 }
 
 const STATUS_MESSAGES: Record<number, string> = {

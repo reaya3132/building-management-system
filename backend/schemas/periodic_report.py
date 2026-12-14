@@ -123,6 +123,8 @@ class CycleOut(BaseModel):
     primary_assignee: ReportUser | None = None
     assignees: list[ReportUser]
     is_current: bool
+    document_count: int
+    missing_document: bool       # an active periodic report, and no document in this cycle
     created_at: datetime
     created_by: ReportUser | None = None
 
@@ -144,6 +146,9 @@ class ReportOut(BaseModel):
     primary_assignee: ReportUser | None = None
     assignees: list[ReportUser]
     current_cycle: CycleOut | None = None
+    # Active with a periodicity, and no document in the current cycle (display only).
+    missing_document: bool
+    past_cycles_missing_documents: int
     validity_color: str | None = None
     is_archived: bool
     archived_at: datetime | None = None
