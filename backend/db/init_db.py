@@ -146,6 +146,8 @@ async def _mark_migration_owned(conn: AsyncConnection) -> None:
             await conn.execute(text(f"COMMENT ON TABLE \"{table}\" IS '{marker}'"))
         for table, constraint in migration.constraints:
             await conn.execute(text(f"COMMENT ON CONSTRAINT \"{constraint}\" ON \"{table}\" IS '{marker}'"))
+        for index in migration.indexes:
+            await conn.execute(text(f"COMMENT ON INDEX \"{index}\" IS '{marker}'"))
 
 
 async def init_database(engine: AsyncEngine):

@@ -9,9 +9,8 @@ tables and the rules the database itself keeps.
   (``report_kind`` + composite FK: the DB refuses a type that is not a report type)
   and one building or none (``address_building_id``): none only in a folder without
   buildings. The building is chosen when the report is created and never changes.
-- Duplicates, archived rows included: at most one report of a type WITHOUT a
-  building per folder, and a building at most once per report type in a folder
-  (two partial unique indexes).
+- No limit on the number of reports of a type, per building or per folder without
+  buildings (allow_multiple_reports_per_type.sql); they are told apart by name.
 - ``name`` is the report's own editable name (default: the report type's name), not
   unique; ``details`` is free text (at most 5,000 characters).
 - Lifecycle: preparation / active / inactive. Active needs a periodicity, inactive
@@ -116,13 +115,8 @@ class PeriodicReport(Base):
         ForeignKeyConstraint(["report_type_item_id", "report_kind"],
                              ["checklist_items.id", "checklist_items.checklist_type"],
                              name="fk_periodic_reports_type", ondelete="RESTRICT"),
-        # Duplicates, archived rows included (two partial unique indexes).
-        Index("ux_periodic_reports_type_no_building", "folder_id", "report_type_item_id", unique=True,
-              postgresql_where=text("address_building_id IS NULL"),
-              sqlite_where=text("address_building_id IS NULL")),
-        Index("ux_periodic_reports_type_building", "folder_id", "report_type_item_id", "address_building_id",
-              unique=True, postgresql_where=text("address_building_id IS NOT NULL"),
-              sqlite_where=text("address_building_id IS NOT NULL")),
+        # Not unique: a building may have several reports of one type (one per elevator).
+        Index("ix_periodic_reports_folder_type_building", "folder_id", "report_type_item_id", "address_building_id"),
         Index("ix_periodic_reports_building", "address_building_id"),
         Index("ix_periodic_reports_primary_assignee", "primary_assignee_id"),
     )

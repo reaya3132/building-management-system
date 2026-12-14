@@ -28,12 +28,14 @@ class Periodicity(BaseModel):
 # ── requests ────────────────────────────────────────────────────────────────────
 
 class ReportCreateItem(BaseModel):
-    """One report type and the buildings to create it for (one report per building).
-    In a folder without buildings ``building_ids`` is empty: one report, no building."""
+    """One report to create. Several items may have the same type and building (e.g. one per
+    elevator). ``building_id`` is empty only in a folder without buildings; an empty or
+    missing ``name`` means the report type's name."""
     model_config = ConfigDict(extra="forbid")
 
     report_type_item_id: int
-    building_ids: list[int] = Field(default_factory=list)
+    building_id: int | None = None
+    name: str | None = Field(default=None, max_length=REPORT_NAME_MAX_LENGTH)
 
 
 class ReportsCreate(BaseModel):
@@ -163,27 +165,21 @@ class ReportOut(BaseModel):
 
 
 class ExistingReport(BaseModel):
-    """Why a building cannot be chosen: the existing report of that type and its state."""
+    """A report the building already has of that type: information only, it blocks nothing."""
     report_id: int
+    name: str
     state: ReportState
 
 
 class BuildingOption(BaseModel):
-    id: int | None   # None = the single no-building slot of a folder without buildings
+    id: int | None   # None = a report without a building (a folder without buildings)
     name: str | None
-    available: bool
-    existing: ExistingReport | None = None
+    existing: list[ExistingReport]
 
 
 class ReportTypeOption(BaseModel):
     report_type: ReportTypeRef
     buildings: list[BuildingOption]
-
-
-class ReportConflict(BaseModel):
-    report_type_item_id: int
-    building_id: int | None
-    existing: ExistingReport
 
 
 class ReportHistoryEntry(BaseModel):

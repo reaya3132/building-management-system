@@ -70,57 +70,86 @@ describe('reports menu item', () => {
 const OPTIONS: ReportTypeOption[] = [{
   report_type: { id: 7, name: 'בדיקת מעלית', is_archived: false },
   buildings: [
-    { id: 1, name: 'בניין א', available: false, existing: { report_id: 50, state: 'active' } },
-    { id: 2, name: 'בניין ב', available: true, existing: null },
-    { id: 3, name: 'בניין ג', available: false, existing: { report_id: 51, state: 'inactive' } },
-    { id: 4, name: 'בניין ד', available: false, existing: { report_id: 52, state: 'archived' } },
+    { id: 1, name: 'בניין א', existing: [{ report_id: 50, name: 'מעלית ראשית', state: 'active' }, { report_id: 51, name: 'מעלית משא', state: 'inactive' }] },
+    { id: 2, name: 'בניין ב', existing: [] },
+    { id: 3, name: 'בניין ג', existing: [{ report_id: 52, name: 'בדיקת מעלית', state: 'archived' }] },
   ],
 }]
+const plus = (building: string) => screen.getByRole('button', { name: `הוספת דוח: בדיקת מעלית, ${building}` })
+const nameField = (n: number, building: string) => screen.getByRole('textbox', { name: `שם דוח ${n}: בדיקת מעלית, ${building}` })
+
+function renderAdd() {
+  reports.options.mockResolvedValue(OPTIONS)
+  const onChanged = vi.fn()
+  const onClose = vi.fn()
+  render(<AddReportsModal isOpen projectId={9} folderId={4} onClose={onClose} onChanged={onChanged} />)
+  return { onChanged, onClose, u: userEvent.setup() }
+}
 
 describe('AddReportsModal', () => {
-  it('lists every building, disables taken ones with the reason, and offers restore only for archived', async () => {
-    reports.options.mockResolvedValue(OPTIONS)
-    render(<AddReportsModal isOpen projectId={9} folderId={4} onClose={vi.fn()} onChanged={vi.fn()} />)
-    const a = await screen.findByRole('checkbox', { name: /בניין א/ })
-    expect(a).toBeDisabled()
-    expect(screen.getByRole('checkbox', { name: /בניין ב/ })).toBeEnabled()
-    expect(screen.getByRole('checkbox', { name: /בניין ג/ })).toBeDisabled()
-    expect(screen.getByText('כבר קיים דוח מסוג זה עבור הכתובת')).toBeInTheDocument()
-    expect(screen.getByText('קיים דוח לא פעיל מסוג זה עבור הכתובת')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /שחזור הדוח הקיים/ })).toHaveLength(1)
+  it('offers every building and shows its existing reports as information only', async () => {
+    renderAdd()
+    expect(await screen.findByText('קיימים 2 דוחות')).toBeInTheDocument()
+    expect(screen.getByText('דוח אחד בארכיון')).toBeInTheDocument()
+    for (const b of ['בניין א', 'בניין ב', 'בניין ג']) expect(plus(b)).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'יצירת דוח' })).toBeDisabled()
   })
 
-  it('creates the chosen reports in one request', async () => {
-    reports.options.mockResolvedValue(OPTIONS)
+  it('creates several named reports of one type for one building', async () => {
     reports.create.mockResolvedValue([])
-    const onChanged = vi.fn()
-    const onClose = vi.fn()
-    const u = userEvent.setup()
-    render(<AddReportsModal isOpen projectId={9} folderId={4} onClose={onClose} onChanged={onChanged} />)
-    await u.click(await screen.findByRole('checkbox', { name: /בניין ב/ }))
-    await u.click(screen.getByRole('button', { name: 'יצירת דוח' }))
-    expect(reports.create).toHaveBeenCalledWith(9, 4, [{ report_type_item_id: 7, building_ids: [2] }])
+    const { u, onChanged, onClose } = renderAdd()
+    await screen.findByText('בניין ב')
+    await u.click(plus('בניין ב'))
+    await u.click(plus('בניין ב'))
+    await u.clear(nameField(1, 'בניין ב'))
+    await u.type(nameField(1, 'בניין ב'), 'מעלית צפונית')
+    await u.clear(nameField(2, 'בניין ב'))
+    await u.click(plus('בניין א'))
+    await u.click(screen.getByRole('button', { name: 'יצירת 3 דוחות' }))
+    expect(reports.create).toHaveBeenCalledWith(9, 4, [
+      { report_type_item_id: 7, building_id: 1, name: 'בדיקת מעלית' },
+      { report_type_item_id: 7, building_id: 2, name: 'מעלית צפונית' },
+      { report_type_item_id: 7, building_id: 2, name: null },   // empty = the server uses the type's name
+    ])
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(onChanged).toHaveBeenCalled()
   })
 
-  it('keeps the dialog open on a conflict and names it', async () => {
-    reports.options.mockResolvedValueOnce(OPTIONS).mockResolvedValueOnce([{
-      ...OPTIONS[0], buildings: OPTIONS[0].buildings.map((b) => b.id === 2
-        ? { ...b, available: false, existing: { report_id: 60, state: 'preparation' as const } } : b),
-    }])
-    reports.create.mockRejectedValue({ response: { status: 409, data: { detail: {
-      code: 'report_conflicts', conflicts: [{ report_type_item_id: 7, building_id: 2, existing: { report_id: 60, state: 'preparation' } }],
-    } } } })
-    const onClose = vi.fn()
-    const u = userEvent.setup()
-    render(<AddReportsModal isOpen projectId={9} folderId={4} onClose={onClose} onChanged={vi.fn()} />)
-    await u.click(await screen.findByRole('checkbox', { name: /בניין ב/ }))
-    await u.click(screen.getByRole('button', { name: 'יצירת דוח' }))
-    expect(await screen.findByText(/לא נוצר אף דוח/)).toBeInTheDocument()
-    expect(screen.getByText(/בדיקת מעלית · בניין ב/)).toBeInTheDocument()
+  it('clicking a name places the cursor without selecting the text', async () => {
+    const { u } = renderAdd()
+    await screen.findByText('בניין ב')
+    await u.click(plus('בניין ב'))
+    const field = nameField(1, 'בניין ב') as HTMLInputElement
+    await u.click(field)
+    expect(field).toHaveFocus()
+    expect(field.selectionStart).toBe(field.selectionEnd)
+    await u.keyboard(' צפונית')
+    expect(field).toHaveValue('בדיקת מעלית צפונית')
+  })
+
+  it('only suggests another name when two reports share one, and never blocks', async () => {
+    const { u } = renderAdd()
+    await screen.findByText('בניין ב')
+    await u.click(plus('בניין ג'))
+    expect(screen.queryByText(/יש כמה דוחות באותו שם/)).toBeNull()   // the same name is only in the archive
+    await u.click(plus('בניין ב'))
+    await u.click(plus('בניין ב'))
+    expect(screen.getByText(/יש כמה דוחות באותו שם/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'יצירת 3 דוחות' })).toBeEnabled()
+    await u.type(nameField(2, 'בניין ב'), ' 2')
+    expect(screen.queryByText(/יש כמה דוחות באותו שם/)).toBeNull()
+    await u.click(screen.getByRole('button', { name: 'הפחתת דוח: בדיקת מעלית, בניין ב' }))
+    expect(screen.getByRole('button', { name: 'יצירת 2 דוחות' })).toBeInTheDocument()
+  })
+
+  it('adds one report to every building, and keeps the choice when creation fails', async () => {
+    reports.create.mockRejectedValue({ response: { status: 409, data: { detail: { code: 'folder_archived' } } } })
+    const { u, onClose } = renderAdd()
+    await u.click(await screen.findByRole('button', { name: 'דוח לכל בניין' }))
+    await u.click(screen.getByRole('button', { name: 'יצירת 3 דוחות' }))
+    expect(await screen.findByText(/התיקייה בארכיון/)).toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: /בניין ב/ })).toBeDisabled())
+    expect(nameField(1, 'בניין א')).toHaveValue('בדיקת מעלית')
   })
 })
 

@@ -118,15 +118,15 @@ async def _one(service: PeriodicReportService, report: PeriodicReport) -> Report
 @router.get(FOLDER + "/report-options", response_model=list[ReportTypeOption])
 async def report_options(project_id: int, folder_id: int, db: DBSessionDep, user=Depends(get_current_user)):
     """Every active report type linked to the folder's type, with ALL the folder's buildings
-    (or the single no-building slot): available, or disabled with the existing report and
-    its state (preparation, active, inactive, archived)."""
+    (or the single no-building slot), each with the reports of the type it already has
+    (archived included). Information only: every building can get another report."""
     await require_view(db, user, project_id)
     options = await PeriodicReportService(db, user).options(project_id, folder_id)
     return [ReportTypeOption(
         report_type=ReportTypeRef(id=t.id, name=t.name, is_archived=t.is_archived),
-        buildings=[BuildingOption(id=bid, name=name, available=r is None,
-                                  existing=ExistingReport(report_id=r.id, state=report_state(r)) if r else None)
-                   for bid, name, r in slots])
+        buildings=[BuildingOption(id=bid, name=name, existing=[
+            ExistingReport(report_id=r.id, name=r.name, state=report_state(r)) for r in reports])
+            for bid, name, reports in slots])
         for t, slots in options]
 
 
@@ -141,9 +141,8 @@ async def list_reports(project_id: int, folder_id: int, db: DBSessionDep, user=D
 @router.post(FOLDER + "/reports", response_model=list[ReportOut], status_code=status.HTTP_201_CREATED)
 async def create_reports(project_id: int, folder_id: int, data: ReportsCreate, db: DBSessionDep,
                          user=Depends(get_current_user)):
-    """One report per chosen building (or one without a building in a folder without
-    buildings), in preparation. Atomic: one conflict refuses the whole request (409
-    report_conflicts, listing each conflicting building and the existing report)."""
+    """One report per item, in preparation; several items may have the same type and
+    building. Atomic: one invalid item refuses the whole request."""
     await require_manage(db, user, project_id)
     service = PeriodicReportService(db, user)
     return await _out(service, await service.create_many(project_id, folder_id, data))

@@ -71,6 +71,8 @@ async def test_brand_new_install_builds_and_marks_everything(db):
         for table, constraint in m.constraints:
             assert await pg.query(db, f"SELECT obj_description(oid, 'pg_constraint') FROM pg_constraint "
                                       f"WHERE conname = '{constraint}'") == m.marker
+        for index in m.indexes:
+            assert await pg.query(db, f"SELECT obj_description('public.{index}'::regclass, 'pg_class')") == m.marker
     assert await _owned_problems(db) == []
     for m in MIGRATION_OWNED:  # the migrations accept the result as their own
         run = await pg.run_sql_file(db, MIGRATIONS / f"{m.name}.sql")
@@ -121,3 +123,12 @@ async def test_existing_database_with_checklist_stages_names_report_folders(db):
         await _startup(db)
     assert not await _exists(db, "report_folders")
     assert not await _exists(db, "report_folder_addresses")
+
+
+async def test_existing_database_without_the_multiple_reports_migration_refuses(db):
+    await pg.create_all(db, include_legal=True)
+    await pg.execute(db, _DROP_OWNED)
+    for m in MIGRATION_OWNED[:-1]:
+        assert (await pg.run_sql_file(db, MIGRATIONS / f"{m.name}.sql")).ok
+    with pytest.raises(SchemaMismatchError, match="allow_multiple_reports_per_type.sql"):
+        await _startup(db)

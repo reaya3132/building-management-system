@@ -32,7 +32,8 @@ beforeEach(() => {
 it('project → folder list → folder → report as a full page, and back to the folder', async () => {
   const u = userEvent.setup()
   render(<MemoryRouter initialEntries={['/periodic-reports?project=9']}><PeriodicReports /><Url /></MemoryRouter>)
-  await u.click(await screen.findByRole('button', { name: 'בטיחות' }))
+  // the first render of the whole page can take over a second on a busy machine
+  await u.click(await screen.findByRole('button', { name: 'בטיחות' }, { timeout: 4000 }))
   await u.click(screen.getByRole('button', { name: 'folder 4' }))
   const page = screen.getByRole('button', { name: 'report 9/11' })
   expect(screen.queryByRole('heading', { name: /מגדלי העיר/ })).toBeNull()   // nothing behind the report
