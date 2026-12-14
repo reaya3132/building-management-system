@@ -17,6 +17,7 @@ import {
   reportState,
   reportsErrorMessage,
   UNIT_OPTIONS,
+  type CycleInput,
   type PeriodicityUnit,
   type PeriodicReport,
   type ReportCycle,
@@ -54,6 +55,9 @@ interface Draft {
   reminderDays: string
   primary: number | ''
   extra: number[]
+  /** Of the current cycle; empty when there is none. */
+  startDate: string
+  endDate: string
 }
 
 function draftOf(r: PeriodicReport): Draft {
@@ -66,7 +70,29 @@ function draftOf(r: PeriodicReport): Draft {
     reminderDays: r.reminder_days ? String(r.reminder_days) : '',
     primary: r.primary_assignee?.id ?? '',
     extra: r.assignees.map((u) => u.id),
+    startDate: r.current_cycle?.start_date ?? '',
+    endDate: r.current_cycle?.end_date ?? '',
   }
+}
+
+/** The changed dates of the current cycle. Only a cycle that has an end date can change it. */
+function dateChanges(r: PeriodicReport, d: Draft): CycleInput {
+  const cycle = r.current_cycle
+  const out: CycleInput = {}
+  if (!cycle) return out
+  if ((d.startDate || null) !== cycle.start_date) out.start_date = d.startDate || null
+  if (cycle.end_date !== null && d.endDate !== cycle.end_date) out.end_date = d.endDate || null
+  return out
+}
+
+/** Why the dates cannot be saved, or null (the server checks the same rules). */
+function datesProblem(r: PeriodicReport, d: Draft): string | null {
+  const cycle = r.current_cycle
+  if (!cycle) return null
+  if (cycle.periodicity !== null && !d.startDate) return 'יש להזין תאריך התחלה.'
+  if (cycle.end_date !== null && !d.endDate) return 'יש להזין תאריך סיום. רק הפסקת מעקב מסירה אותו.'
+  if (d.startDate && d.endDate && d.endDate < d.startDate) return 'תאריך הסיום אינו יכול להיות לפני תאריך ההתחלה.'
+  return null
 }
 
 /** Only the changed fields, as the API expects (null clears a field). */
@@ -193,10 +219,21 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
   const stopped = report.tracking_stopped_at !== null
   const current = report.current_cycle
   const pending = changes(report, draft)
-  const dirty = Object.keys(pending).length > 0
-  const draftValid = draft.name.trim() !== '' && (report.lifecycle_state !== 'active' || draft.periodicityValue !== '')
+  const pendingDates = dateChanges(report, draft)
+  const datesError = datesProblem(report, draft)
+  const dirty = Object.keys(pending).length > 0 || Object.keys(pendingDates).length > 0
+  const draftValid = datesError === null && draft.name.trim() !== '' && (report.lifecycle_state !== 'active' || draft.periodicityValue !== '')
 
-  const saveDetails = () => run(() => periodicReportsApi.update(projectId, report.id, pending), 'שמירת הפרטים נכשלה')
+  /** The dates belong to the cycle and the rest to the report: two requests. When the second is
+   *  refused, the page takes over what was saved and keeps the rest of the form for another try. */
+  const saveDetails = () => run(async () => {
+    if (current && Object.keys(pendingDates).length > 0) {
+      await periodicReportsApi.updateCycle(projectId, report.id, current.id, pendingDates)
+      if (Object.keys(pending).length === 0) return periodicReportsApi.get(projectId, report.id)
+      setReport({ ...report, current_cycle: { ...current, ...pendingDates } })
+    }
+    return periodicReportsApi.update(projectId, report.id, pending)
+  }, 'שמירת הפרטים נכשלה')
   const toReport = { label: 'חזרה לדוח', onClick: () => onCyclesView(null) }
   const reportCrumbs = [toProject, { label: report.name, onClick: () => onCyclesView(null) }]
   const place = <ReportPlace project={projectName} building={report.building?.name ?? null} />
@@ -316,6 +353,28 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
                 </Field>
               </div>
               <div className="space-y-4">
+                {current ? (
+                  <div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <Field label="תאריך התחלה" required={current.periodicity !== null}>
+                        <input type="date" className={FIELD_CLASS} value={draft.startDate}
+                          onChange={(e) => setDraft({ ...draft, startDate: e.target.value })} />
+                      </Field>
+                      <Field label="תאריך סיום" required={current.end_date !== null}>
+                        <input type="date" className={FIELD_CLASS} value={draft.endDate} min={draft.startDate || undefined}
+                          disabled={current.end_date === null} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} />
+                      </Field>
+                    </div>
+                    {datesError ? <p role="alert" className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">{datesError}</p>
+                      : current.end_date === null && (
+                        <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                          {stopped ? 'המעקב הופסק. תאריך סיום נקבע דרך חידוש מעקב.' : 'לדוח ללא מחזוריות אין תאריך סיום.'}
+                        </p>
+                      )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500 dark:text-gray-400">תאריכי ההתחלה והסיום ייקבעו בהשלמת ההגדרה.</p>
+                )}
                 {report.lifecycle_state !== 'inactive' && (
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="מחזוריות: כל" required={report.lifecycle_state === 'active'}>
@@ -386,10 +445,7 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
               <Row label="מחזוריות">{periodicityLabel(report.periodicity)}</Row>
               <Row label="מחזור נוכחי">
                 {current ? (
-                  <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <span>{cycleTitle(current.cycle_no, report.name)}</span>
-                    {editable && <button type="button" className={LINK} disabled={busy} onClick={() => setDialog('editCycle')}>עריכת המחזור</button>}
-                  </span>
+                  <button type="button" className={cn(LINK, 'text-right text-[15px]')} onClick={() => onCyclesView(current.id)}>{cycleTitle(current.cycle_no, report.name)}</button>
                 ) : report.lifecycle_state === 'preparation' ? 'ייפתח בהשלמת ההגדרה' : '—'}
               </Row>
             </Column>
