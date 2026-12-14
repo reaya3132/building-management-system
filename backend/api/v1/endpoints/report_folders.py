@@ -227,7 +227,9 @@ async def all_reports(
             folder=ref(r.folder_id, r.folder_name), lifecycle_state=r.state, tracking_stopped=r.tracking_stopped,
             cycle_start_date=r.cycle_start, cycle_end_date=r.cycle_end, bucket=r.bucket,
             days_to_end=r.days_to_end, periodicity_value=r.periodicity_value,
-            periodicity_unit=r.periodicity_unit, cycle_count=r.cycle_count) for r in rows],
+            periodicity_unit=r.periodicity_unit, cycle_count=r.cycle_count,
+            missing_document=r.missing_document,
+            past_cycles_missing_documents=r.past_cycles_missing_documents) for r in rows],
         total=total, page=page, page_size=page_size, counts=BucketCounts(**counts),
         report_types=[ref(i, n) for i, n in types], buildings=[ref(i, n) for i, n in buildings])
 

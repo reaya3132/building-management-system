@@ -126,6 +126,8 @@ class ReportOverviewRow(BaseModel):
     periodicity_value: int | None
     periodicity_unit: Literal["day", "week", "month"] | None
     cycle_count: int
+    missing_document: bool       # in the current cycle
+    past_cycles_missing_documents: int
 
 
 class ReportOverviewPage(BaseModel):

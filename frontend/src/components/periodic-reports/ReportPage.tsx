@@ -3,6 +3,7 @@ import {
   Archive, ArchiveRestore, CalendarPlus, CheckCircle2, Lock, Pencil, PlayCircle, RotateCcw, Trash2,
 } from 'lucide-react'
 import ConfirmationModal from '../ConfirmationModal'
+import EntityDocuments, { type EntityDocumentsHandle } from '../documents/EntityDocuments'
 import { Field } from '../collection/CollectionModal'
 import { FIELD_CLASS } from '../collection/collectionUtils'
 import SearchableMultiSelect, { type ComboOption } from '../task-management/SearchableMultiSelect'
@@ -21,7 +22,7 @@ import {
   type ReportCycle,
   type ReportInput,
 } from '../../lib/periodicReportsApi'
-import { Alert, CyclesButton, PRIMARY_BUTTON, ReportPlace, StateBadge, TEXT_BUTTON, Validity } from './reportUi'
+import { Alert, CyclesButton, MissingDocumentBadge, PRIMARY_BUTTON, ReportPlace, StateBadge, TEXT_BUTTON, Validity } from './reportUi'
 import { ActionBar, Column, Details, LINK, Notices, PageShell, People, Row, Section } from './pageParts'
 import { CycleDetails, CyclesTable, cycleTitle } from './CycleViews'
 import { CompleteSetupDialog, CycleEditDialog, NewCycleDialog, ResumeTrackingDialog } from './ReportDialogs'
@@ -102,6 +103,7 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
   /** The approval was just renewed: say so, and mark the new dates. */
   const [renewed, setRenewed] = useState(false)
   const renewedRef = useRef<HTMLDivElement>(null)
+  const documentsRef = useRef<EntityDocumentsHandle>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
@@ -157,6 +159,20 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
   const userOptions = useMemo<ComboOption[]>(
     () => users.filter((u) => u.id !== draft?.primary).map((u) => ({ id: u.id, label: u.full_name })), [users, draft?.primary])
 
+  /** The documents on the page: a past cycle on its own page, otherwise the current one. */
+  const documentsCycleId = typeof cyclesView === 'number' ? cyclesView : report?.current_cycle?.id ?? null
+  const documentsSource = useMemo(
+    () => (documentsCycleId === null ? null : periodicReportsApi.cycleDocuments(projectId, reportId, documentsCycleId)),
+    [projectId, reportId, documentsCycleId])
+  /** Counts and the missing-document mark come from the server; nothing else on the page changes. */
+  const documentsChanged = async () => {
+    onChanged()
+    const [r, c] = await Promise.all([periodicReportsApi.get(projectId, reportId), periodicReportsApi.cycles(projectId, reportId)])
+      .catch(() => [null, null] as const)
+    if (r) setReport(r)
+    if (c) setCycles(c)
+  }
+
   const toList = { label: 'חזרה לרשימה', onClick: onClose }
   const toProject = { label: projectName ?? 'הפרויקט', onClick: onOpenProject }
 
@@ -199,6 +215,11 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
       <Alert message={error} onDismiss={() => setError(null)} />
     </Notices>
   )
+  const documents = (missing: boolean) => documentsSource && (
+    <EntityDocuments ref={documentsRef} source={documentsSource} canChange={editable} missing={missing}
+      onChanged={() => void documentsChanged()} errorMessage={reportsErrorMessage}
+      className="border-t border-gray-200 px-5 py-5 dark:border-gray-700 sm:px-8" />
+  )
   const cycleDialog = current && (
     <CycleEditDialog isOpen={dialog === 'editCycle'} report={report} cycle={current} users={users}
       onClose={() => setDialog(null)} onDone={applied} />
@@ -219,14 +240,18 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
         crumbs={[...reportCrumbs, { label: 'כל המחזורים', onClick: () => onCyclesView('all') }]}
         title={cycle ? cycleTitle(cycle.cycle_no, report.name) : 'המחזור לא נמצא'} subtitle={place}
         badges={cycle && (
-          <span className={cn('rounded-full px-3 py-1 text-sm font-medium', cycle.is_current
-            ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
-            : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300')}>
-            {cycle.is_current ? 'נוכחי' : 'קודם'}
+          <span className="flex flex-wrap items-center gap-3">
+            <span className={cn('rounded-full px-3 py-1 text-sm font-medium', cycle.is_current
+              ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
+              : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300')}>
+              {cycle.is_current ? 'נוכחי' : 'קודם'}
+            </span>
+            {cycle.missing_document && <MissingDocumentBadge />}
           </span>
         )}>
         {notices}
         {cycle && <CycleDetails cycle={cycle} />}
+        {cycle && documents(cycle.missing_document)}
         {cycle?.is_current && editable && (
           <ActionBar label="פעולות על המחזור">
             <button type="button" className={TEXT_BUTTON} disabled={busy} onClick={() => setDialog('editCycle')}>
@@ -247,9 +272,10 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
           <StateBadge state={state} />
           {report.validity_color && !expired && <Validity color={report.validity_color} withLabel />}
           {expired && <span className="rounded-full bg-red-600 px-3 py-0.5 text-sm font-semibold text-white">תוקף הדוח פג</span>}
+          {report.missing_document && <MissingDocumentBadge />}
         </span>
       )}
-      actions={!editing && <CyclesButton count={cycles.length} reportName={report.name} onClick={() => onCyclesView('all')} />}>
+      actions={!editing && <CyclesButton count={cycles.length} missingPast={report.past_cycles_missing_documents} reportName={report.name} onClick={() => onCyclesView('all')} />}>
       {renewed && current && (
         <Notices>
           <div ref={renewedRef} role="status" tabIndex={-1}
@@ -262,6 +288,9 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
                 {current.end_date ? ` עד ${formatDate(current.end_date)}` : ''}. האישור הקודם נשמר ברשימת המחזורים.
               </p>
             </div>
+            {editable && current.document_count === 0 && (
+              <button type="button" className={LINK} onClick={() => documentsRef.current?.pickFiles()}>צירוף מסמך</button>
+            )}
             <button type="button" className={LINK} onClick={() => onCyclesView('all')}>לכל המחזורים</button>
             <button type="button" className={LINK} onClick={() => setRenewed(false)}>סגירה</button>
           </div>
@@ -377,6 +406,7 @@ export default function ReportPage({ projectId, reportId, projectName, canManage
               {report.details && <Row label="פרטים נוספים"><span className="whitespace-pre-wrap font-normal leading-relaxed">{report.details}</span></Row>}
             </dl>
           )}
+          {documents(report.missing_document)}
 
           {canManage && !report.read_only && (
             <ActionBar label="פעולות על הדוח">

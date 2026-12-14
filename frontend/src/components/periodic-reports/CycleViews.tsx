@@ -2,7 +2,7 @@ import { ChevronLeft } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { formatDate, formatDateTime, periodicityLabel, type ReportCycle } from '../../lib/periodicReportsApi'
 import { Column, Details, LINK, People, Row } from './pageParts'
-import { TD, TH } from './reportUi'
+import { MissingDocumentIcon, TD, TH } from './reportUi'
 
 /** How a cycle is named everywhere: its number, then the report's name ("2. בדיקת מעלית"). */
 export function cycleTitle(cycleNo: number, reportName: string): string {
@@ -34,6 +34,7 @@ export function CyclesTable({ reportName, cycles, onOpen }: {
                 <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(c.id) }} className={cn(LINK, 'text-right')}>
                   {cycleTitle(c.cycle_no, reportName)}
                 </button>
+                {c.missing_document && <span className="mr-1.5 inline-flex align-middle"><MissingDocumentIcon /></span>}
                 {c.is_current && (
                   <span className="mr-2 whitespace-nowrap rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">נוכחי</span>
                 )}

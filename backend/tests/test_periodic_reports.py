@@ -118,7 +118,8 @@ async def env(test_db, admin_user):
 
 async def _create(client, user, folder_url, *items):
     return await client.post(f"{folder_url}/reports", headers=_auth(user),
-                             json={"items": [{"report_type_item_id": t, "building_ids": b} for t, b in items]})
+                             json={"items": [{"report_type_item_id": t, "building_id": b}
+                                             for t, bs in items for b in (bs or [None])]})
 
 
 async def _created(client, user, folder_url, *items) -> list[dict]:
@@ -179,20 +180,17 @@ class TestCreate:
     async def test_folder_without_buildings(self, test_client, env):
         reports = await _created(test_client, env.admin, env.eurl, (env.rt1.id, []), (env.rt2.id, []))
         assert [r["building"] for r in reports] == [None, None]
-        r = await _create(test_client, env.admin, env.eurl, (env.rt1.id, []))
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "report_conflicts"
+        await _created(test_client, env.admin, env.eurl, (env.rt1.id, []))     # another one of the type
         r = await _create(test_client, env.admin, env.eurl, (env.rt2.id, [env.b1.id]))
         assert r.status_code == 422 and r.json()["detail"]["code"] == "folder_has_no_buildings"
 
     @pytest.mark.parametrize("case, code, status", [
         ("no_building", "building_required", 422),
         ("foreign_building", "building_not_in_folder", 422),
-        ("dup_building", "duplicate_building", 422),
         ("unlinked", "report_type_not_linked", 422),
         ("unknown", "unknown_report_type", 422),
         ("folder_type", "wrong_report_type", 422),
         ("archived", "archived_report_type", 409),
-        ("twice", "duplicate_report_type", 422),
     ])
     async def test_refusals_create_nothing(self, test_client, test_db, env, case, code, status):
         other = Building(name="זר", project_id=env.project.id)
@@ -203,51 +201,64 @@ class TestCreate:
         items = {
             "no_building": [(env.rt1.id, [])],
             "foreign_building": [(env.rt1.id, [env.b1.id, other.id])],
-            "dup_building": [(env.rt1.id, [env.b1.id, env.b1.id])],
             "unlinked": [(env.rt1.id, [env.b1.id]), (env.rt_unlinked.id, [env.b1.id])],
             "unknown": [(999999, [env.b1.id])],
             "folder_type": [(env.ft.id, [env.b1.id])],
             "archived": [(env.rt2.id, [env.b1.id])],
-            "twice": [(env.rt1.id, [env.b1.id]), (env.rt1.id, [env.b1.id])],
         }[case]
         r = await _create(test_client, env.admin, env.furl, *items)
         assert r.status_code == status, r.text
         assert r.json()["detail"]["code"] == code
         assert await _count(test_db, PeriodicReport) == 0
 
-    async def test_one_conflict_cancels_everything_and_names_all(self, test_client, test_db, env):
-        prep = await _one(test_client, env, env.b1)
-        inactive = await _setup(test_client, env, await _one(test_client, env, env.b2))
-        archived = await _one(test_client, env, env.b1, env.rt2)
-        await _call(test_client, env.admin, "post", f"{env.rurl}/{archived['id']}/archive")
-        before = await _count(test_db, PeriodicReport)
-        r = await _create(test_client, env.admin, env.furl, (env.rt1.id, [env.b1.id, env.b2.id]),
-                          (env.rt2.id, [env.b1.id, env.b2.id]))
-        assert r.status_code == 409
-        detail = r.json()["detail"]
-        assert detail["code"] == "report_conflicts"
-        got = {(c["report_type_item_id"], c["building_id"]): (c["existing"]["report_id"], c["existing"]["state"])
-               for c in detail["conflicts"]}
-        assert got == {(env.rt1.id, env.b1.id): (prep["id"], "preparation"),
-                       (env.rt1.id, env.b2.id): (inactive["id"], "inactive"),
-                       (env.rt2.id, env.b1.id): (archived["id"], "archived")}
-        assert await _count(test_db, PeriodicReport) == before     # rt2 / b2 was not created either
+    async def test_several_reports_of_a_type_for_one_building(self, test_client, test_db, env):
+        def item(name=None, building=env.b1.id):
+            return {"report_type_item_id": env.rt1.id, "building_id": building, "name": name}
 
-    async def test_options_show_every_building_with_reasons(self, test_client, env):
+        body = {"items": [item("  מעלית   צפונית "), item("מעלית דרומית"), item("  "), item(), item(building=env.b2.id)]}
+        r = await test_client.post(f"{env.furl}/reports", headers=_auth(env.admin), json=body)
+        assert r.status_code == 201, r.text
+        got = sorted((x["building"]["name"], x["name"]) for x in r.json())
+        assert got == sorted([("בניין א", "מעלית צפונית"), ("בניין א", "מעלית דרומית"),   # cleaned names
+                              ("בניין א", "בדיקת מעלית"), ("בניין א", "בדיקת מעלית"),     # default, same name allowed
+                              ("בניין ב", "בדיקת מעלית")])
+        assert all(x["reminder_days"] == 30 and x["lifecycle_state"] == "preparation" for x in r.json())
+        first, second = r.json()[0], r.json()[1]
+        await _setup(test_client, env, first, periodicity={"value": 1, "unit": "month"}, start="2026-01-01")
+        other = (await _call(test_client, env.admin, "get", f"{env.rurl}/{second['id']}")).json()
+        assert other["lifecycle_state"] == "preparation" and other["current_cycle"] is None    # independent
+
+    async def test_existing_reports_in_any_state_do_not_block(self, test_client, test_db, env):
+        await _one(test_client, env, env.b1)                                                   # preparation
+        await _setup(test_client, env, await _one(test_client, env, env.b1))                   # inactive
+        archived = await _one(test_client, env, env.b1)
+        await _call(test_client, env.admin, "post", f"{env.rurl}/{archived['id']}/archive")
+        await _one(test_client, env, env.b1)
+        r = await _call(test_client, env.admin, "post", f"{env.rurl}/{archived['id']}/restore")
+        assert r.status_code == 200 and not r.json()["is_archived"]                            # restore still works
+        assert await _count(test_db, PeriodicReport) == 4
+
+    async def test_name_too_long(self, test_client, test_db, env):
+        r = await test_client.post(f"{env.furl}/reports", headers=_auth(env.admin), json={"items": [
+            {"report_type_item_id": env.rt1.id, "building_id": env.b1.id, "name": "x" * 256}]})
+        assert r.status_code == 422 and await _count(test_db, PeriodicReport) == 0
+
+    async def test_options_show_every_building_with_its_reports(self, test_client, env):
         r1 = await _one(test_client, env, env.b1)
-        archived = await _one(test_client, env, env.b2, env.rt2)
+        archived = await _one(test_client, env, env.b1)
         await _call(test_client, env.admin, "post", f"{env.rurl}/{archived['id']}/archive")
         options = (await _call(test_client, env.viewer, "get", f"{env.furl}/report-options")).json()
         assert [o["report_type"]["id"] for o in options] == [env.rt1.id, env.rt2.id]   # unlinked not offered
-        by_type = {o["report_type"]["id"]: {b["name"]: b for b in o["buildings"]} for o in options}
-        assert by_type[env.rt1.id]["בניין א"]["existing"] == {"report_id": r1["id"], "state": "preparation"}
-        assert by_type[env.rt1.id]["בניין ב"]["available"] is True
-        assert by_type[env.rt2.id]["בניין ב"]["existing"]["state"] == "archived"
+        by_type = {o["report_type"]["id"]: {b["name"]: b["existing"] for b in o["buildings"]} for o in options}
+        assert by_type[env.rt1.id]["בניין א"] == [
+            {"report_id": r1["id"], "name": "בדיקת מעלית", "state": "preparation"},
+            {"report_id": archived["id"], "name": "בדיקת מעלית", "state": "archived"}]
+        assert by_type[env.rt1.id]["בניין ב"] == [] and by_type[env.rt2.id]["בניין א"] == []
         assert [b["name"] for b in options[0]["buildings"]] == ["בניין א", "בניין ב"]   # one list, by name
 
     async def test_options_in_folder_without_buildings(self, test_client, env):
         options = (await _call(test_client, env.admin, "get", f"{env.eurl}/report-options")).json()
-        assert options[0]["buildings"] == [{"id": None, "name": None, "available": True, "existing": None}]
+        assert options[0]["buildings"] == [{"id": None, "name": None, "existing": []}]
 
 
 # ── access ────────────────────────────────────────────────────────────────────
@@ -259,7 +270,7 @@ class TestAccess:
                             ("get", f"{env.rurl}/{r['id']}/cycles"), ("get", f"{env.rurl}/{r['id']}/history")):
             assert (await _call(test_client, env.viewer, method, url)).status_code == 200, url
         for method, url, body in (("post", f"{env.furl}/reports", {"items": [{"report_type_item_id": env.rt2.id,
-                                                                              "building_ids": [env.b1.id]}]}),
+                                                                              "building_id": env.b1.id}]}),
                                   ("put", f"{env.rurl}/{r['id']}", {"name": "x"}),
                                   ("delete", f"{env.rurl}/{r['id']}", None),
                                   ("post", f"{env.rurl}/{r['id']}/archive", None)):
@@ -472,7 +483,7 @@ class TestArchive:
         for method, url, body in (("put", f"{env.rurl}/{kept['id']}", {"name": "x"}),
                                   ("post", f"{env.rurl}/{own['id']}/restore", None),
                                   ("post", f"{env.furl}/reports", {"items": [{"report_type_item_id": env.rt2.id,
-                                                                              "building_ids": [env.b1.id]}]})):
+                                                                              "building_id": env.b1.id}]})):
             resp = await _call(test_client, env.admin, method, url, body)
             assert resp.status_code == 409 and resp.json()["detail"]["code"] == "folder_archived", url
         assert (await _call(test_client, env.admin, "post", f"{folder_url}/restore")).status_code == 200

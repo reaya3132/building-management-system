@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Provider } from 'react-redux'
 import { MemoryRouter } from 'react-router-dom'
@@ -12,7 +12,7 @@ import type { PeriodicReport, ReportTypeOption } from '../../../lib/periodicRepo
 const reports = vi.hoisted(() => ({
   options: vi.fn(), list: vi.fn(), create: vi.fn(), get: vi.fn(), update: vi.fn(), remove: vi.fn(),
   completeSetup: vi.fn(), archive: vi.fn(), restore: vi.fn(), stopTracking: vi.fn(), resumeTracking: vi.fn(),
-  cycles: vi.fn(), createCycle: vi.fn(), updateCycle: vi.fn(), history: vi.fn(),
+  cycles: vi.fn(), createCycle: vi.fn(), updateCycle: vi.fn(), history: vi.fn(), cycleDocuments: vi.fn(),
 }))
 
 vi.mock('../../../lib/periodicReportsApi', async (importOriginal) => ({
@@ -30,7 +30,13 @@ import AddReportsModal from '../AddReportsModal'
 import ReportPage from '../ReportPage'
 import { Sidebar } from '../../ui/Sidebar'
 
-beforeEach(() => vi.clearAllMocks())
+const documents = { list: vi.fn(), upload: vi.fn(), remove: vi.fn() }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  documents.list.mockResolvedValue([])
+  reports.cycleDocuments.mockReturnValue(documents)
+})
 
 // ── the menu item ──────────────────────────────────────────────────────────────
 
@@ -70,57 +76,86 @@ describe('reports menu item', () => {
 const OPTIONS: ReportTypeOption[] = [{
   report_type: { id: 7, name: 'בדיקת מעלית', is_archived: false },
   buildings: [
-    { id: 1, name: 'בניין א', available: false, existing: { report_id: 50, state: 'active' } },
-    { id: 2, name: 'בניין ב', available: true, existing: null },
-    { id: 3, name: 'בניין ג', available: false, existing: { report_id: 51, state: 'inactive' } },
-    { id: 4, name: 'בניין ד', available: false, existing: { report_id: 52, state: 'archived' } },
+    { id: 1, name: 'בניין א', existing: [{ report_id: 50, name: 'מעלית ראשית', state: 'active' }, { report_id: 51, name: 'מעלית משא', state: 'inactive' }] },
+    { id: 2, name: 'בניין ב', existing: [] },
+    { id: 3, name: 'בניין ג', existing: [{ report_id: 52, name: 'בדיקת מעלית', state: 'archived' }] },
   ],
 }]
+const plus = (building: string) => screen.getByRole('button', { name: `הוספת דוח: בדיקת מעלית, ${building}` })
+const nameField = (n: number, building: string) => screen.getByRole('textbox', { name: `שם דוח ${n}: בדיקת מעלית, ${building}` })
+
+function renderAdd() {
+  reports.options.mockResolvedValue(OPTIONS)
+  const onChanged = vi.fn()
+  const onClose = vi.fn()
+  render(<AddReportsModal isOpen projectId={9} folderId={4} onClose={onClose} onChanged={onChanged} />)
+  return { onChanged, onClose, u: userEvent.setup() }
+}
 
 describe('AddReportsModal', () => {
-  it('lists every building, disables taken ones with the reason, and offers restore only for archived', async () => {
-    reports.options.mockResolvedValue(OPTIONS)
-    render(<AddReportsModal isOpen projectId={9} folderId={4} onClose={vi.fn()} onChanged={vi.fn()} />)
-    const a = await screen.findByRole('checkbox', { name: /בניין א/ })
-    expect(a).toBeDisabled()
-    expect(screen.getByRole('checkbox', { name: /בניין ב/ })).toBeEnabled()
-    expect(screen.getByRole('checkbox', { name: /בניין ג/ })).toBeDisabled()
-    expect(screen.getByText('כבר קיים דוח מסוג זה עבור הכתובת')).toBeInTheDocument()
-    expect(screen.getByText('קיים דוח לא פעיל מסוג זה עבור הכתובת')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /שחזור הדוח הקיים/ })).toHaveLength(1)
+  it('offers every building and shows its existing reports as information only', async () => {
+    renderAdd()
+    expect(await screen.findByText('קיימים 2 דוחות')).toBeInTheDocument()
+    expect(screen.getByText('דוח אחד בארכיון')).toBeInTheDocument()
+    for (const b of ['בניין א', 'בניין ב', 'בניין ג']) expect(plus(b)).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'יצירת דוח' })).toBeDisabled()
   })
 
-  it('creates the chosen reports in one request', async () => {
-    reports.options.mockResolvedValue(OPTIONS)
+  it('creates several named reports of one type for one building', async () => {
     reports.create.mockResolvedValue([])
-    const onChanged = vi.fn()
-    const onClose = vi.fn()
-    const u = userEvent.setup()
-    render(<AddReportsModal isOpen projectId={9} folderId={4} onClose={onClose} onChanged={onChanged} />)
-    await u.click(await screen.findByRole('checkbox', { name: /בניין ב/ }))
-    await u.click(screen.getByRole('button', { name: 'יצירת דוח' }))
-    expect(reports.create).toHaveBeenCalledWith(9, 4, [{ report_type_item_id: 7, building_ids: [2] }])
+    const { u, onChanged, onClose } = renderAdd()
+    await screen.findByText('בניין ב')
+    await u.click(plus('בניין ב'))
+    await u.click(plus('בניין ב'))
+    await u.clear(nameField(1, 'בניין ב'))
+    await u.type(nameField(1, 'בניין ב'), 'מעלית צפונית')
+    await u.clear(nameField(2, 'בניין ב'))
+    await u.click(plus('בניין א'))
+    await u.click(screen.getByRole('button', { name: 'יצירת 3 דוחות' }))
+    expect(reports.create).toHaveBeenCalledWith(9, 4, [
+      { report_type_item_id: 7, building_id: 1, name: 'בדיקת מעלית' },
+      { report_type_item_id: 7, building_id: 2, name: 'מעלית צפונית' },
+      { report_type_item_id: 7, building_id: 2, name: null },   // empty = the server uses the type's name
+    ])
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(onChanged).toHaveBeenCalled()
   })
 
-  it('keeps the dialog open on a conflict and names it', async () => {
-    reports.options.mockResolvedValueOnce(OPTIONS).mockResolvedValueOnce([{
-      ...OPTIONS[0], buildings: OPTIONS[0].buildings.map((b) => b.id === 2
-        ? { ...b, available: false, existing: { report_id: 60, state: 'preparation' as const } } : b),
-    }])
-    reports.create.mockRejectedValue({ response: { status: 409, data: { detail: {
-      code: 'report_conflicts', conflicts: [{ report_type_item_id: 7, building_id: 2, existing: { report_id: 60, state: 'preparation' } }],
-    } } } })
-    const onClose = vi.fn()
-    const u = userEvent.setup()
-    render(<AddReportsModal isOpen projectId={9} folderId={4} onClose={onClose} onChanged={vi.fn()} />)
-    await u.click(await screen.findByRole('checkbox', { name: /בניין ב/ }))
-    await u.click(screen.getByRole('button', { name: 'יצירת דוח' }))
-    expect(await screen.findByText(/לא נוצר אף דוח/)).toBeInTheDocument()
-    expect(screen.getByText(/בדיקת מעלית · בניין ב/)).toBeInTheDocument()
+  it('clicking a name places the cursor without selecting the text', async () => {
+    const { u } = renderAdd()
+    await screen.findByText('בניין ב')
+    await u.click(plus('בניין ב'))
+    const field = nameField(1, 'בניין ב') as HTMLInputElement
+    await u.click(field)
+    expect(field).toHaveFocus()
+    expect(field.selectionStart).toBe(field.selectionEnd)
+    await u.keyboard(' צפונית')
+    expect(field).toHaveValue('בדיקת מעלית צפונית')
+  })
+
+  it('only suggests another name when two reports share one, and never blocks', async () => {
+    const { u } = renderAdd()
+    await screen.findByText('בניין ב')
+    await u.click(plus('בניין ג'))
+    expect(screen.queryByText(/יש כמה דוחות באותו שם/)).toBeNull()   // the same name is only in the archive
+    await u.click(plus('בניין ב'))
+    await u.click(plus('בניין ב'))
+    expect(screen.getByText(/יש כמה דוחות באותו שם/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'יצירת 3 דוחות' })).toBeEnabled()
+    await u.type(nameField(2, 'בניין ב'), ' 2')
+    expect(screen.queryByText(/יש כמה דוחות באותו שם/)).toBeNull()
+    await u.click(screen.getByRole('button', { name: 'הפחתת דוח: בדיקת מעלית, בניין ב' }))
+    expect(screen.getByRole('button', { name: 'יצירת 2 דוחות' })).toBeInTheDocument()
+  })
+
+  it('adds one report to every building, and keeps the choice when creation fails', async () => {
+    reports.create.mockRejectedValue({ response: { status: 409, data: { detail: { code: 'folder_archived' } } } })
+    const { u, onClose } = renderAdd()
+    await u.click(await screen.findByRole('button', { name: 'דוח לכל בניין' }))
+    await u.click(screen.getByRole('button', { name: 'יצירת 3 דוחות' }))
+    expect(await screen.findByText(/התיקייה בארכיון/)).toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: /בניין ב/ })).toBeDisabled())
+    expect(nameField(1, 'בניין א')).toHaveValue('בדיקת מעלית')
   })
 })
 
@@ -131,7 +166,7 @@ function report(overrides: Partial<PeriodicReport> = {}): PeriodicReport {
     id: 11, project_id: 9, folder_id: 4, name: 'בדיקת מעלית', description: null, details: null,
     report_type: { id: 7, name: 'בדיקת מעלית', is_archived: false }, building: { id: 2, name: 'בניין ב' },
     lifecycle_state: 'preparation', periodicity: null, reminder_days: null, primary_assignee: null, assignees: [],
-    current_cycle: null, validity_color: null, is_archived: false, archived_at: null, archived_by: null, archive_source: null,
+    current_cycle: null, missing_document: false, past_cycles_missing_documents: 0, validity_color: null, is_archived: false, archived_at: null, archived_by: null, archive_source: null,
     tracking_stopped_at: null, tracking_stopped_by: null, activated_at: null, activated_by: null, read_only: false,
     created_at: '2026-12-01T08:00:00Z', created_by: null, ...overrides,
   }
@@ -161,7 +196,7 @@ describe('ReportPage', () => {
 
   it('offers a new cycle and stop tracking for an active, tracked report', async () => {
     const cycle = { id: 1, cycle_no: 1, start_date: '2026-01-01', end_date: '2026-02-01', periodicity: { value: 1, unit: 'month' as const },
-      supplier_id: null, primary_assignee: null, assignees: [], is_current: true, created_at: '2026-01-01T00:00:00Z', created_by: null }
+      supplier_id: null, primary_assignee: null, assignees: [], is_current: true, document_count: 0, missing_document: false, created_at: '2026-01-01T00:00:00Z', created_by: null }
     renderPage(report({ lifecycle_state: 'active', periodicity: { value: 1, unit: 'month' }, current_cycle: cycle, validity_color: 'green' }))
     await screen.findByRole('heading', { level: 1, name: 'בדיקת מעלית' })
     const actions = within(toolbar()!)
@@ -216,7 +251,7 @@ describe('ReportPage', () => {
 })
 
 describe('the pages of the cycles', () => {
-  const base = { periodicity: { value: 1, unit: 'month' as const }, supplier_id: null, assignees: [], created_by: null }
+  const base = { periodicity: { value: 1, unit: 'month' as const }, supplier_id: null, assignees: [], document_count: 0, missing_document: false, created_by: null }
   const current = { ...base, id: 2, cycle_no: 2, start_date: '2026-02-01', end_date: '2026-03-01', primary_assignee: null, is_current: true, created_at: '2026-02-01T00:00:00Z' }
   const previous = { ...base, id: 1, cycle_no: 1, start_date: '2025-02-01', end_date: '2026-02-01', periodicity: { value: 12, unit: 'month' as const },
     primary_assignee: { id: 5, full_name: 'אחראי קודם' }, assignees: [{ id: 6, full_name: 'אחראי נוסף' }], is_current: false, created_at: '2025-02-01T00:00:00Z' }
@@ -262,6 +297,55 @@ describe('the pages of the cycles', () => {
     expect(open).toHaveBeenLastCalledWith('all')
   })
 
+  it('shows the documents of the current cycle, and says when one is missing', async () => {
+    renderPage({ ...active, missing_document: true }, true, [current, previous])
+    await waitFor(() => expect(screen.getAllByText('חסר מסמך')).toHaveLength(2))   // beside the state and in the section
+    expect(reports.cycleDocuments).toHaveBeenLastCalledWith(9, 11, 2)
+    expect(screen.getByRole('button', { name: 'העלאת מסמכים' })).toBeInTheDocument()
+  })
+
+  it('a past cycle has its own documents, and a viewer only looks', async () => {
+    renderPage({ ...active, missing_document: true }, false, [current, previous], 1)
+    expect(await screen.findByRole('region', { name: 'מסמכים' })).toBeInTheDocument()
+    expect(reports.cycleDocuments).toHaveBeenLastCalledWith(9, 11, 1)
+    expect(screen.queryByText('חסר מסמך')).toBeNull()               // this cycle is not the one missing it
+    expect(screen.queryByRole('button', { name: 'העלאת מסמכים' })).toBeNull()
+  })
+
+  it('marks past cycles without a document: beside the clock, in the list and on the cycle page', async () => {
+    const past = { ...previous, missing_document: true }
+    const r = { ...active, past_cycles_missing_documents: 1 }
+    renderPage(r, true, [current, past])
+    expect(await screen.findByRole('img', { name: 'במחזור קודם אחד חסר מסמך' })).toBeInTheDocument()
+    expect(screen.queryByText('חסר מסמך')).toBeNull()               // the current cycle is fine
+    cleanup()
+    renderPage(r, true, [current, past], 'all')
+    const row = await screen.findByRole('row', { name: /1\. בדיקת מעלית/ })
+    expect(within(row).getByRole('img', { name: 'חסר מסמך' })).toBeInTheDocument()
+    expect(screen.getAllByRole('img', { name: 'חסר מסמך' })).toHaveLength(1)
+    cleanup()
+    renderPage(r, true, [current, past], 1)
+    await waitFor(() => expect(screen.getAllByText('חסר מסמך')).toHaveLength(2))
+  })
+
+  it('a report in preparation has no documents section', async () => {
+    renderPage(report())
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.queryByRole('region', { name: 'מסמכים' })).toBeNull()
+  })
+
+  it('an upload refreshes the counts of the report', async () => {
+    renderPage({ ...active, missing_document: true }, true, [current, previous])
+    const u = userEvent.setup()
+    await screen.findByRole('button', { name: 'העלאת מסמכים' })
+    reports.get.mockResolvedValue({ ...active, missing_document: false })
+    documents.upload.mockResolvedValue([])
+    documents.list.mockResolvedValue([{ id: 1, file_name: 'אישור.pdf', preview_url: '/p', download_url: '/d', uploaded_at: '2026-02-01T08:00:00Z', uploaded_by: null }])
+    await u.upload(screen.getByLabelText('בחירת קבצים: מסמכים'), new File(['x'], 'אישור.pdf', { type: 'application/pdf' }))
+    expect(await screen.findByRole('button', { name: 'אישור.pdf' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('חסר מסמך')).toBeNull())
+  })
+
   it('renewing the approval says clearly what was opened', async () => {
     renderPage(active, true, [current, previous])
     const next = { ...current, id: 3, cycle_no: 3, start_date: '2026-03-01', end_date: '2026-04-01' }
@@ -275,6 +359,7 @@ describe('the pages of the cycles', () => {
     const message = await screen.findByRole('status')
     expect(message).toHaveTextContent('האישור חודש')
     expect(message).toHaveTextContent('3. בדיקת מעלית')
+    expect(within(message).getByRole('button', { name: 'צירוף מסמך' })).toBeInTheDocument()
     await waitFor(() => expect(message).toHaveFocus())
     expect(screen.getByRole('button', { name: '3 מחזורים של בדיקת מעלית' })).toBeInTheDocument()
   })

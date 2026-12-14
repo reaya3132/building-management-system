@@ -103,6 +103,8 @@ async def test_migration_matches_models_and_is_marked(dbs):
     await pg.create_db(modelled)
     try:
         await pg.create_all(modelled, include_legal=True)
+        # the models are one stage ahead: the next migration replaces this stage's unique indexes
+        await _ok(migrated, MIGRATIONS / "allow_multiple_reports_per_type.sql")
         assert await pg.query(migrated, OWN_SCHEMA) == await pg.query(modelled, OWN_SCHEMA)
     finally:
         await pg.drop_db(modelled)

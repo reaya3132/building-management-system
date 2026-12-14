@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArchiveRestore, FilePlus2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { FilePlus2, Minus, Plus } from 'lucide-react'
 import CollectionModal, { ErrorBanner, PrimaryButton, SecondaryButton } from '../collection/CollectionModal'
+import { FIELD_CLASS } from '../collection/collectionUtils'
 import { cn } from '../../lib/utils'
 import {
-  BLOCKED_REASONS,
   periodicReportsApi,
-  reportConflicts,
   reportsErrorMessage,
-  type ReportConflict,
+  type BuildingOption,
   type ReportTypeOption,
 } from '../../lib/periodicReportsApi'
 
@@ -16,36 +15,55 @@ interface Props {
   projectId: number
   folderId: number
   onClose: () => void
-  /** Called after reports were created or a report was restored. */
+  /** Called after reports were created. */
   onChanged: () => void
 }
 
-/** Selection key per (report type, building); building null = the no-building slot. */
+/** The server's limit for one request. */
+const MAX_REPORTS = 100
+
+/** Draft key per (report type, building); building null = a report without a building. */
 const key = (typeId: number, buildingId: number | null) => `${typeId}:${buildingId ?? '-'}`
+
+const normalized = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
+
+/** Whether two reports of the type in this building would carry the same name (archived ones aside). */
+function hasSameName(names: string[], option: BuildingOption, typeName: string): boolean {
+  const all = [
+    ...option.existing.filter((e) => e.state !== 'archived').map((e) => normalized(e.name)),
+    ...names.map((n) => normalized(n) || normalized(typeName)),
+  ]
+  return new Set(all).size < all.length
+}
+
+function existingLabel(option: BuildingOption): string | null {
+  const archived = option.existing.filter((e) => e.state === 'archived').length
+  const current = option.existing.length - archived
+  const parts = [
+    current === 1 ? 'קיים דוח אחד' : current > 1 ? `קיימים ${current} דוחות` : null,
+    archived === 1 ? 'דוח אחד בארכיון' : archived > 1 ? `${archived} דוחות בארכיון` : null,
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
+}
 
 /**
  * Add reports to a folder: one list per linked report type with ALL the folder's buildings.
- * A building that already has a report of that type (any state) is disabled up front with the
- * reason; an archived one offers a restore instead. Creation is atomic on the server: a
- * conflict creates nothing, keeps this dialog and the selection, and names the conflicts.
+ * For each building the user chooses how many reports to create and may name each one (one
+ * per elevator, for example). Reports the building already has are shown as information and
+ * block nothing; the same name twice only gets a note. Creation is atomic on the server.
  */
 export default function AddReportsModal({ isOpen, projectId, folderId, onClose, onChanged }: Props) {
   const [options, setOptions] = useState<ReportTypeOption[]>([])
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  /** The names of the reports to create, per type and building. */
+  const [drafts, setDrafts] = useState<Record<string, string[]>>({})
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [restoring, setRestoring] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [conflicts, setConflicts] = useState<ReportConflict[]>([])
 
-  const load = useCallback(async (keepSelection: boolean) => {
+  const load = useCallback(async () => {
     setLoading(true)
     try {
-      const fresh = await periodicReportsApi.options(projectId, folderId)
-      setOptions(fresh)
-      const available = new Set(fresh.flatMap((o) => o.buildings.filter((b) => b.available)
-        .map((b) => key(o.report_type.id, b.id))))
-      setSelected((prev) => keepSelection ? new Set([...prev].filter((k) => available.has(k))) : new Set())
+      setOptions(await periodicReportsApi.options(projectId, folderId))
     } catch (err) {
       setError(reportsErrorMessage(err, 'טעינת סוגי הדוחות נכשלה'))
     } finally {
@@ -56,73 +74,44 @@ export default function AddReportsModal({ isOpen, projectId, folderId, onClose, 
   useEffect(() => {
     if (!isOpen) return
     setError(null)
-    setConflicts([])
-    load(false)
+    setDrafts({})
+    load()
   }, [isOpen, load])
 
-  const toggle = (k: string) => setSelected((prev) => {
-    const next = new Set(prev)
-    if (next.has(k)) next.delete(k)
-    else next.add(k)
-    return next
-  })
+  const namesOf = (k: string) => drafts[k] ?? []
+  const count = Object.values(drafts).reduce((sum, names) => sum + names.length, 0)
 
-  const toggleType = (option: ReportTypeOption, on: boolean) => setSelected((prev) => {
-    const next = new Set(prev)
-    option.buildings.filter((b) => b.available).forEach((b) => {
+  const add = (k: string, typeName: string) => setDrafts((prev) => ({ ...prev, [k]: [...(prev[k] ?? []), typeName] }))
+  const remove = (k: string) => setDrafts((prev) => ({ ...prev, [k]: (prev[k] ?? []).slice(0, -1) }))
+  const rename = (k: string, index: number, name: string) =>
+    setDrafts((prev) => ({ ...prev, [k]: (prev[k] ?? []).map((n, i) => (i === index ? name : n)) }))
+
+  /** One report for every building that has none chosen yet. */
+  const addToAll = (option: ReportTypeOption) => setDrafts((prev) => {
+    const next = { ...prev }
+    option.buildings.forEach((b) => {
       const k = key(option.report_type.id, b.id)
-      if (on) next.add(k)
-      else next.delete(k)
+      if (!next[k]?.length) next[k] = [option.report_type.name]
     })
     return next
   })
 
-  const names = useMemo(() => {
-    const types = new Map(options.map((o) => [o.report_type.id, o.report_type.name]))
-    const buildings = new Map(options.flatMap((o) => o.buildings).map((b) => [b.id, b.name]))
-    return { types, buildings }
-  }, [options])
-
   const submit = async () => {
-    const items = options
-      .map((o) => ({
-        report_type_item_id: o.report_type.id,
-        picked: o.buildings.filter((b) => selected.has(key(o.report_type.id, b.id))),
-      }))
-      .filter((i) => i.picked.length > 0)
-      .map((i) => ({ report_type_item_id: i.report_type_item_id, building_ids: i.picked.flatMap((b) => (b.id === null ? [] : [b.id])) }))
+    const items = options.flatMap((o) => o.buildings.flatMap((b) => namesOf(key(o.report_type.id, b.id)).map((name) => ({
+      report_type_item_id: o.report_type.id, building_id: b.id, name: name.trim() || null,
+    }))))
     setSaving(true)
     setError(null)
-    setConflicts([])
     try {
       await periodicReportsApi.create(projectId, folderId, items)
       onChanged()
       onClose()
     } catch (err) {
       setError(reportsErrorMessage(err, 'יצירת הדוחות נכשלה'))
-      const found = reportConflicts(err)
-      setConflicts(found)
-      if (found.length > 0) await load(true)
     } finally {
       setSaving(false)
     }
   }
-
-  const restore = async (reportId: number) => {
-    setRestoring(reportId)
-    setError(null)
-    try {
-      await periodicReportsApi.restore(projectId, reportId)
-      onChanged()
-      await load(true)
-    } catch (err) {
-      setError(reportsErrorMessage(err, 'שחזור הדוח נכשל'))
-    } finally {
-      setRestoring(null)
-    }
-  }
-
-  const count = selected.size
 
   return (
     <CollectionModal
@@ -130,30 +119,19 @@ export default function AddReportsModal({ isOpen, projectId, folderId, onClose, 
       onClose={onClose}
       icon={FilePlus2}
       title="הוספת דוחות"
-      subtitle="דוח אחד נוצר לכל כתובת שנבחרה, בסטטוס בהכנה"
+      subtitle="בחרו כמה דוחות ליצור לכל בניין. הדוחות ייווצרו במצב בהכנה"
       maxWidth="max-w-2xl"
       closeOnBackdropClick={false}
       footer={(
         <>
-          <PrimaryButton onClick={submit} disabled={saving || loading || count === 0}>
+          <PrimaryButton onClick={submit} disabled={saving || loading || count === 0 || count > MAX_REPORTS}>
             {saving ? 'יוצר…' : count > 1 ? `יצירת ${count} דוחות` : 'יצירת דוח'}
           </PrimaryButton>
           <SecondaryButton onClick={onClose} disabled={saving}>ביטול</SecondaryButton>
         </>
       )}
     >
-      <ErrorBanner message={error} />
-      {conflicts.length > 0 && (
-        <ul className="-mt-2 list-disc pr-5 text-sm text-red-700 dark:text-red-300">
-          {conflicts.map((c) => (
-            <li key={key(c.report_type_item_id, c.building_id)}>
-              {names.types.get(c.report_type_item_id) ?? 'סוג דוח'}
-              {c.building_id !== null && ` · ${names.buildings.get(c.building_id) ?? 'כתובת'}`}
-              {' — '}{BLOCKED_REASONS[c.existing.state]}
-            </li>
-          ))}
-        </ul>
-      )}
+      <ErrorBanner message={error ?? (count > MAX_REPORTS ? `אפשר ליצור עד ${MAX_REPORTS} דוחות בפעם אחת.` : null)} />
 
       {loading && options.length === 0 ? (
         <div className="space-y-3" aria-busy>
@@ -165,46 +143,56 @@ export default function AddReportsModal({ isOpen, projectId, folderId, onClose, 
         </p>
       ) : (
         options.map((option) => {
-          const available = option.buildings.filter((b) => b.available)
-          const pickedHere = available.filter((b) => selected.has(key(option.report_type.id, b.id))).length
-          const allPicked = available.length > 0 && pickedHere === available.length
-          const noBuilding = option.buildings.length === 1 && option.buildings[0].id === null
+          const type = option.report_type
           return (
-            <fieldset key={option.report_type.id} className="rounded-xl border border-gray-200 dark:border-gray-700">
-              <legend className="sr-only">{option.report_type.name}</legend>
+            <fieldset key={type.id} className="rounded-xl border border-gray-200 dark:border-gray-700">
+              <legend className="sr-only">{type.name}</legend>
               <div className="flex items-center justify-between gap-3 border-b border-gray-100 dark:border-gray-700 px-4 py-2.5">
-                <span className="font-semibold text-gray-900 dark:text-white">{option.report_type.name}</span>
-                {!noBuilding && available.length > 1 && (
-                  <button type="button" onClick={() => toggleType(option, !allPicked)}
+                <span className="font-semibold text-gray-900 dark:text-white">{type.name}</span>
+                {option.buildings.some((b) => namesOf(key(type.id, b.id)).length === 0) && option.buildings.length > 1 && (
+                  <button type="button" onClick={() => addToAll(option)} disabled={saving}
                     className="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400">
-                    {allPicked ? 'ניקוי הבחירה' : 'בחירת כל הזמינות'}
+                    דוח לכל בניין
                   </button>
                 )}
               </div>
               <ul className="divide-y divide-gray-100 dark:divide-gray-700">
                 {option.buildings.map((b) => {
-                  const k = key(option.report_type.id, b.id)
-                  const label = b.name ?? 'דוח ללא כתובת (לתיקייה אין בניינים)'
+                  const k = key(type.id, b.id)
+                  const names = namesOf(k)
+                  const label = b.name ?? 'דוח ללא בניין (לתיקייה אין בניינים)'
+                  const existing = existingLabel(b)
+                  const sameName = names.length > 0 && hasSameName(names, b, type.name)
                   return (
-                    <li key={k} className="flex items-center justify-between gap-3 px-4 py-2">
-                      <label className={cn('flex min-w-0 items-center gap-3', b.available ? 'cursor-pointer' : 'cursor-not-allowed')}>
-                        <input type="checkbox" className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                          checked={selected.has(k)} disabled={!b.available || saving} onChange={() => toggle(k)} />
-                        <span className="min-w-0">
-                          <span className={cn('block text-sm', b.available ? 'text-gray-900 dark:text-white' : 'text-gray-400 dark:text-gray-500')}>
-                            {label}
-                          </span>
-                          {b.existing && (
-                            <span className="block text-xs text-gray-500 dark:text-gray-400">{BLOCKED_REASONS[b.existing.state]}</span>
+                    <li key={k} className={cn('px-4 py-2.5', names.length > 0 && 'bg-blue-50/40 dark:bg-blue-950/20')}>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-gray-900 dark:text-white">{label}</div>
+                          {existing && <div className="text-xs text-gray-500 dark:text-gray-400">{existing}</div>}
+                        </div>
+                        <div role="group" aria-label={`כמות דוחות: ${type.name}, ${label}`} className="flex flex-shrink-0 items-center gap-1">
+                          <StepButton label={`הפחתת דוח: ${type.name}, ${label}`} disabled={saving || names.length === 0} onClick={() => remove(k)}>
+                            <Minus className="h-4 w-4" aria-hidden />
+                          </StepButton>
+                          <output className="w-8 text-center text-sm font-semibold tabular-nums text-gray-900 dark:text-white">{names.length}</output>
+                          <StepButton label={`הוספת דוח: ${type.name}, ${label}`} disabled={saving || count >= MAX_REPORTS} onClick={() => add(k, type.name)}>
+                            <Plus className="h-4 w-4" aria-hidden />
+                          </StepButton>
+                        </div>
+                      </div>
+                      {names.length > 0 && (
+                        <div className="mt-2 space-y-2">
+                          {names.map((name, i) => (
+                            <input key={i} value={name} maxLength={255} disabled={saving} placeholder={type.name}
+                              aria-label={`שם דוח ${i + 1}: ${type.name}, ${label}`} className={FIELD_CLASS}
+                              onChange={(e) => rename(k, i, e.target.value)} />
+                          ))}
+                          {sameName && (
+                            <p className="text-xs text-amber-700 dark:text-amber-400">
+                              יש כמה דוחות באותו שם בבניין הזה. כדאי לתת לכל אחד שם שונה, למשל "מעלית צפונית".
+                            </p>
                           )}
-                        </span>
-                      </label>
-                      {b.existing?.state === 'archived' && (
-                        <button type="button" onClick={() => restore(b.existing!.report_id)} disabled={restoring !== null || saving}
-                          className="inline-flex flex-shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/40 disabled:opacity-50">
-                          <ArchiveRestore className="h-3.5 w-3.5" />
-                          {restoring === b.existing.report_id ? 'משחזר…' : 'שחזור הדוח הקיים'}
-                        </button>
+                        </div>
                       )}
                     </li>
                   )
@@ -215,5 +203,16 @@ export default function AddReportsModal({ isOpen, projectId, folderId, onClose, 
         })
       )}
     </CollectionModal>
+  )
+}
+
+function StepButton({ label, disabled, onClick, children }: {
+  label: string; disabled: boolean; onClick: () => void; children: React.ReactNode
+}) {
+  return (
+    <button type="button" aria-label={label} disabled={disabled} onClick={onClick}
+      className="flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-40 disabled:pointer-events-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+      {children}
+    </button>
   )
 }

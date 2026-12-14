@@ -16,7 +16,7 @@ import {
   type ReportFolder,
   type ValidityBucket,
 } from '../../lib/periodicReportsApi'
-import { Alert, CyclesButton, EmptyState, ReportPlace, RowSkeleton, StateBadge, TD, TH } from './reportUi'
+import { Alert, CyclesButton, EmptyState, MissingDocumentIcon, ReportPlace, RowSkeleton, StateBadge, TD, TH } from './reportUi'
 
 export const PAGE_SIZE = 25
 
@@ -291,7 +291,10 @@ export default function ReportsOverview({ filters, onFiltersChange, fixedProject
                         <FileText className="h-4 w-4" aria-hidden />
                       </span>
                       <div className="min-w-0">
-                        <div className="truncate font-semibold text-gray-900 dark:text-white">{r.name}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-semibold text-gray-900 dark:text-white">{r.name}</span>
+                          {r.missing_document && <MissingDocumentIcon />}
+                        </div>
                         <div className="truncate text-xs text-gray-500">
                           {r.periodicity_value && r.periodicity_unit
                             ? periodicityLabel({ value: r.periodicity_value, unit: r.periodicity_unit })
@@ -314,7 +317,7 @@ export default function ReportsOverview({ filters, onFiltersChange, fixedProject
                       </>
                     ) : <span className="text-gray-400">—</span>}
                   </td>
-                  <td className={TD}><CyclesButton count={r.cycle_count} reportName={r.name} onClick={() => onOpenCycles(r)} /></td>
+                  <td className={TD}><CyclesButton count={r.cycle_count} missingPast={r.past_cycles_missing_documents} reportName={r.name} onClick={() => onOpenCycles(r)} /></td>
                 </tr>
               )
             })}

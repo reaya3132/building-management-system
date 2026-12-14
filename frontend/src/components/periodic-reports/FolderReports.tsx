@@ -12,7 +12,7 @@ import {
   type ReportFolder,
   type ReportProject,
 } from '../../lib/periodicReportsApi'
-import { Alert, BuildingsLine, CyclesButton, EmptyState, PRIMARY_BUTTON, ReportPlace, RowSkeleton, Segmented, StateBadge, TD, TEXT_BUTTON, TH, Validity } from './reportUi'
+import { Alert, BuildingsLine, CyclesButton, EmptyState, MissingDocumentIcon, PRIMARY_BUTTON, ReportPlace, RowSkeleton, Segmented, StateBadge, TD, TEXT_BUTTON, TH, Validity } from './reportUi'
 import AddReportsModal from './AddReportsModal'
 import FolderModal from './FolderModal'
 
@@ -165,6 +165,7 @@ export default function FolderReports({ project, folderId, canManage, refreshKey
                           onClick={(e) => { e.stopPropagation(); onOpenReport(r.id) }}>
                           {r.name}
                         </button>
+                        {r.missing_document && <span className="mr-1.5 inline-flex align-middle"><MissingDocumentIcon /></span>}
                       </td>
                       <td className={TD}><ReportPlace building={r.building?.name ?? null} /></td>
                       <td className={TD}><StateBadge state={reportState(r)} /></td>
@@ -178,7 +179,7 @@ export default function FolderReports({ project, folderId, canManage, refreshKey
                       <td className={TD}><Validity color={r.validity_color} withLabel /></td>
                       <td className={TD}><span className="text-gray-700 dark:text-gray-300">{r.primary_assignee?.full_name ?? '—'}</span></td>
                       {/* cycles are numbered from 1 and never deleted, so the current number is the count */}
-                      <td className={TD}><CyclesButton count={r.current_cycle?.cycle_no ?? 0} reportName={r.name} onClick={() => onOpenCycles(r.id)} /></td>
+                      <td className={TD}><CyclesButton count={r.current_cycle?.cycle_no ?? 0} missingPast={r.past_cycles_missing_documents} reportName={r.name} onClick={() => onOpenCycles(r.id)} /></td>
                     </tr>
                   ))}
                 </tbody>

@@ -1,4 +1,4 @@
-"""Tables (and constraints) that ONLY a SQL migration creates on an existing database.
+"""Tables (and constraints and indexes) that ONLY a SQL migration creates on an existing database.
 
 Startup ``create_all`` (backend/db/init_db.py) skips these on a database that
 already exists, so the migration in backend/migrations/ is the only thing that
@@ -24,6 +24,7 @@ class OwnedMigration:
     tables: tuple[str, ...]
     # (table, constraint) pairs the migration adds to a table it does not own.
     constraints: tuple[tuple[str, str], ...] = ()
+    indexes: tuple[str, ...] = ()              # indexes it adds to a table it does not own
 
     @property
     def marker(self) -> str:
@@ -46,6 +47,8 @@ MIGRATION_OWNED: tuple[OwnedMigration, ...] = (
                    (("checklist_items", "ck_checklist_items_reminder_days_range"),)),
     OwnedMigration("add_periodic_reports",
                    ("periodic_reports", "periodic_report_assignees", "report_cycles", "report_cycle_assignees")),
+    OwnedMigration("allow_multiple_reports_per_type", (),
+                   indexes=("ix_periodic_reports_folder_type_building",)),
 )
 
 MIGRATION_OWNED_TABLES: frozenset[str] = frozenset(t for m in MIGRATION_OWNED for t in m.tables)

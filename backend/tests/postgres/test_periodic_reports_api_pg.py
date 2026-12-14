@@ -4,10 +4,8 @@ Each request runs the real endpoint function in its own session (commit at the e
 roll back on an error). Where order matters, the test waits until PostgreSQL reports
 the second transaction as blocked on a lock.
 
-- identical multi-creates at the same time: one succeeds, the others get 409 and create
-  nothing (atomic);
-- a create waiting on the folder lock sees the reports committed before it;
-- the partial unique indexes refuse a duplicate even when the service is bypassed;
+- identical multi-creates at the same time all succeed: a building may have several
+  reports of one type;
 - cycle numbers stay unique under concurrent new cycles;
 - a folder archive and restore move only the folder's own reports.
 """
@@ -77,7 +75,7 @@ async def call(maker, fn, **kwargs):
 
 
 def create(maker, user, project_id, folder_id, items):
-    data = ReportsCreate(items=[{"report_type_item_id": t, "building_ids": b} for t, b in items])
+    data = ReportsCreate(items=[{"report_type_item_id": t, "building_id": b} for t, bs in items for b in bs])
     return call(maker, ep.create_reports, project_id=project_id, folder_id=folder_id, data=data, user=user)
 
 
@@ -98,48 +96,12 @@ async def wait_until_blocked(maker, timeout=10.0) -> None:
     raise AssertionError("no transaction was blocked on a lock")
 
 
-async def test_concurrent_identical_creates_one_wins_atomically(ctx):
+async def test_concurrent_identical_creates_all_succeed(ctx):
     admin, pid, fid, (b1, b2, b3), types, maker = ctx
-    for i in range(ROUNDS):
-        items = [(types[i], [b1, b2, b3])]
-        results = await asyncio.gather(*(create(maker, admin, pid, fid, items) for _ in range(3)))
-        ok = [r for r in results if not isinstance(r, HTTPException)]
-        refused = [r for r in results if isinstance(r, HTTPException)]
-        assert len(ok) == 1 and len(ok[0]) == 3, results
-        assert all(r.status_code == 409 and r.detail["code"] == "report_conflicts" for r in refused)
-        assert await count(maker, PeriodicReport, PeriodicReport.report_type_item_id == types[i]) == 3
-
-
-async def test_create_waiting_on_the_folder_lock_sees_committed_reports(ctx):
-    admin, pid, fid, (b1, b2, _b3), types, maker = ctx
-    async with maker() as db_a:
-        await PeriodicReportService(db_a, admin).create_many(
-            pid, fid, ReportsCreate(items=[{"report_type_item_id": types[0], "building_ids": [b1]}]))
-        second = asyncio.create_task(create(maker, admin, pid, fid, [(types[0], [b2, b1])]))
-        await wait_until_blocked(maker)
-        await db_a.commit()
-    result = await second
-    assert isinstance(result, HTTPException) and result.status_code == 409
-    assert [c["building_id"] for c in result.detail["conflicts"]] == [b1]
-    assert await count(maker, PeriodicReport) == 1          # b2 was not created either
-
-
-async def test_indexes_refuse_duplicates_without_the_service(ctx):
-    admin, pid, fid, (b1, _b2, _b3), types, maker = ctx
-    await create(maker, admin, pid, fid, [(types[0], [b1])])
-    async with maker() as db:
-        db.add(PeriodicReport(folder_id=fid, report_type_item_id=types[0], address_building_id=b1, name="dup",
-                              created_by_user_id=admin.id))
-        with pytest.raises(Exception, match="ux_periodic_reports_type_building"):
-            await db.flush()
-        await db.rollback()
-    async with maker() as db:
-        for _ in range(2):
-            db.add(PeriodicReport(folder_id=fid, report_type_item_id=types[1], name="no building",
-                                  created_by_user_id=admin.id))
-        with pytest.raises(Exception, match="ux_periodic_reports_type_no_building"):
-            await db.flush()
-        await db.rollback()
+    items = [(types[0], [b1, b2, b3, b1])]                    # b1 twice: two reports of a type
+    results = await asyncio.gather(*(create(maker, admin, pid, fid, items) for _ in range(3)))
+    assert all(not isinstance(r, HTTPException) and len(r) == 4 for r in results), results
+    assert await count(maker, PeriodicReport, PeriodicReport.address_building_id == b1) == 6
 
 
 async def test_concurrent_new_cycles_get_unique_numbers(ctx):

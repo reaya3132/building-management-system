@@ -1,14 +1,14 @@
 import { useSelector } from 'react-redux'
 import api from './api'
 import { extractErrorMessage } from './apiError'
+import { documentsSource } from './documentsApi'
 import type { RootState } from '../store'
 import { NO_PROJECT_ROLES } from '../store/slices/permissionsSlice'
 
 /**
  * API layer for the reports module (דוחות): report folders and periodic reports.
  * Mirrors backend/api/v1/endpoints/report_folders.py and periodic_reports.py. The server
- * enforces every business rule; the client only reflects them (e.g. disabled buildings
- * come from /report-options, not from a client-side check).
+ * enforces every business rule; the client only reflects them.
  */
 
 // ── access ─────────────────────────────────────────────────────────────────────
@@ -111,6 +111,9 @@ export interface ReportCycle {
   primary_assignee: RefUser | null
   assignees: RefUser[]
   is_current: boolean
+  document_count: number
+  /** An active periodic report, and no document in this cycle (display only). */
+  missing_document: boolean
   created_at: string
   created_by: RefUser | null
 }
@@ -130,6 +133,9 @@ export interface PeriodicReport {
   primary_assignee: RefUser | null
   assignees: RefUser[]
   current_cycle: ReportCycle | null
+  /** Of the current cycle. */
+  missing_document: boolean
+  past_cycles_missing_documents: number
   validity_color: ValidityColor | null
   is_archived: boolean
   archived_at: string | null
@@ -145,17 +151,18 @@ export interface PeriodicReport {
   created_by: RefUser | null
 }
 
+/** A report a building already has of the type: information only, it blocks nothing. */
 export interface ExistingReport {
   report_id: number
+  name: string
   state: ReportState
 }
 
 export interface BuildingOption {
-  /** null = the single no-building slot of a folder without buildings. */
+  /** null = a report without a building, in a folder without buildings. */
   id: number | null
   name: string | null
-  available: boolean
-  existing: ExistingReport | null
+  existing: ExistingReport[]
 }
 
 export interface ReportTypeOption {
@@ -163,10 +170,12 @@ export interface ReportTypeOption {
   buildings: BuildingOption[]
 }
 
-export interface ReportConflict {
+/** One report to create; several may have the same type and building. */
+export interface NewReport {
   report_type_item_id: number
   building_id: number | null
-  existing: ExistingReport
+  /** Empty = the report type's name. */
+  name: string | null
 }
 
 export interface ReportInput {
@@ -230,7 +239,7 @@ export const periodicReportsApi = {
   list: (projectId: number, folderId: number, archived: boolean) =>
     api.get<PeriodicReport[]>(`${folderBase(projectId)}/${folderId}/reports`, { params: { archived } })
       .then((r) => r.data),
-  create: (projectId: number, folderId: number, items: { report_type_item_id: number; building_ids: number[] }[]) =>
+  create: (projectId: number, folderId: number, items: NewReport[]) =>
     api.post<PeriodicReport[]>(`${folderBase(projectId)}/${folderId}/reports`, { items }).then((r) => r.data),
   get: (projectId: number, reportId: number) =>
     api.get<PeriodicReport>(`${reportBase(projectId)}/${reportId}`).then((r) => r.data),
@@ -255,6 +264,9 @@ export const periodicReportsApi = {
     api.post<ReportCycle>(`${reportBase(projectId)}/${reportId}/cycles`, body).then((r) => r.data),
   updateCycle: (projectId: number, reportId: number, cycleId: number, input: CycleInput) =>
     api.put<ReportCycle>(`${reportBase(projectId)}/${reportId}/cycles/${cycleId}`, input).then((r) => r.data),
+  /** The documents of one cycle, the current one or a past one. */
+  cycleDocuments: (projectId: number, reportId: number, cycleId: number) =>
+    documentsSource(`${reportBase(projectId)}/${reportId}/cycles/${cycleId}/documents`),
   history: (projectId: number, reportId: number) =>
     api.get<HistoryEntry[]>(`${reportBase(projectId)}/${reportId}/history`).then((r) => r.data),
 }
@@ -287,6 +299,9 @@ export interface OverviewRow {
   periodicity_value: number | null
   periodicity_unit: PeriodicityUnit | null
   cycle_count: number
+  /** Of the current cycle. */
+  missing_document: boolean
+  past_cycles_missing_documents: number
 }
 
 export interface OverviewPage {
@@ -360,14 +375,6 @@ export const STATE_LABELS: Record<ReportState, string> = {
   archived: 'בארכיון',
 }
 
-/** Why a building cannot be chosen, by the state of the existing report of that type. */
-export const BLOCKED_REASONS: Record<ReportState, string> = {
-  preparation: 'כבר קיים דוח מסוג זה עבור הכתובת',
-  active: 'כבר קיים דוח מסוג זה עבור הכתובת',
-  inactive: 'קיים דוח לא פעיל מסוג זה עבור הכתובת',
-  archived: 'קיים דוח בארכיון מסוג זה עבור הכתובת',
-}
-
 const UNIT_LABELS: Record<PeriodicityUnit, [string, string]> = {
   day: ['יום', 'ימים'],
   week: ['שבוע', 'שבועות'],
@@ -422,11 +429,9 @@ const ERROR_CODES: Record<string, string> = {
   folder_archived: 'התיקייה בארכיון. יש לשחזר קודם את התיקייה.',
   already_archived: 'הפריט כבר בארכיון.',
   not_archived: 'הפריט אינו בארכיון.',
-  report_conflicts: 'לא נוצר אף דוח: לחלק מהכתובות שנבחרו כבר קיים דוח מאותו סוג.',
-  building_required: 'יש לבחור לפחות כתובת אחת: לתיקייה יש בניינים.',
+  building_required: 'יש לבחור בניין: לתיקייה יש בניינים.',
   building_not_in_folder: 'אחת הכתובות אינה משויכת לתיקייה.',
   folder_has_no_buildings: 'לתיקייה אין בניינים.',
-  duplicate_report_type: 'סוג דוח נבחר יותר מפעם אחת.',
   unknown_report_type: 'סוג הדוח לא נמצא. יש לרענן ולנסות שוב.',
   wrong_report_type: 'הפריט שנבחר אינו סוג דוח.',
   archived_report_type: 'סוג הדוח בארכיון.',
@@ -448,6 +453,8 @@ const ERROR_CODES: Record<string, string> = {
   no_previous_end_date: 'למחזור הקודם אין תאריך סיום. יש לבחור היום או תאריך.',
   historical_cycle: 'אפשר לערוך רק את המחזור הנוכחי.',
   no_cycle: 'לדוח אין מחזור.',
+  file_required: 'לא נבחר קובץ.',
+  too_many_files: 'אפשר להעלות עד 10 קבצים בפעם אחת.',
 }
 
 const STATUS_MESSAGES: Record<number, string> = {
@@ -458,13 +465,6 @@ const STATUS_MESSAGES: Record<number, string> = {
 export function errorCode(error: unknown): string | null {
   const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
   return detail && typeof detail === 'object' && !Array.isArray(detail) ? (detail as { code?: string }).code ?? null : null
-}
-
-/** The conflicts of a refused multi-create (409 report_conflicts), or []. */
-export function reportConflicts(error: unknown): ReportConflict[] {
-  const detail = (error as { response?: { data?: { detail?: { conflicts?: ReportConflict[] } } } })
-    ?.response?.data?.detail
-  return Array.isArray(detail?.conflicts) ? detail.conflicts : []
 }
 
 /** Hebrew text for an API error of the reports module. */

@@ -21,7 +21,7 @@ function row(overrides: Partial<OverviewRow> = {}): OverviewRow {
     id: 1, name: 'בדיקת מעלית', report_type: { id: 7, name: 'בדיקת מעלית' }, project: { id: 9, name: 'מגדלי העיר' },
     building: { id: 2, name: 'בניין א' }, folder: { id: 4, name: 'בטיחות' }, lifecycle_state: 'active',
     tracking_stopped: false, cycle_start_date: '2026-01-01', cycle_end_date: '2026-12-10', bucket: 'expired',
-    days_to_end: -3, periodicity_value: 12, periodicity_unit: 'month', cycle_count: 3, ...overrides,
+    days_to_end: -3, periodicity_value: 12, periodicity_unit: 'month', cycle_count: 3, missing_document: false, past_cycles_missing_documents: 2, ...overrides,
   }
 }
 
@@ -36,7 +36,7 @@ function page(items: OverviewRow[], total = items.length): OverviewPage {
 
 describe('ReportsOverview', () => {
   it('shows the bucket counts and the rows with days left', async () => {
-    overview.reports.mockResolvedValue(page([row(), row({ id: 2, name: 'גנרטור', bucket: 'due_soon', days_to_end: 6, cycle_end_date: '2026-12-19' })]))
+    overview.reports.mockResolvedValue(page([row(), row({ id: 2, name: 'גנרטור', bucket: 'due_soon', missing_document: true, past_cycles_missing_documents: 0, days_to_end: 6, cycle_end_date: '2026-12-19' })]))
     render(<ReportsOverview filters={{}} onFiltersChange={vi.fn()} projects={[{ id: 9, name: 'מגדלי העיר' }]} refreshKey={0} onOpenReport={vi.fn()} onOpenCycles={vi.fn()} />)
     expect(await screen.findByText('גנרטור')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /מתוזמנים\s*2/ })).toBeInTheDocument()
@@ -47,6 +47,12 @@ describe('ReportsOverview', () => {
     expect(screen.getAllByText('כל 12 חודשים')).toHaveLength(2)
     const expired = screen.getByRole('row', { name: /בדיקת מעלית/ })
     expect(expired.className).toMatch(/bg-red-50/)
+    expect(within(expired).getByRole('img', { name: 'ב-2 מחזורים קודמים חסר מסמך' })).toBeInTheDocument()
+    expect(within(expired).queryByRole('img', { name: 'חסר מסמך' })).toBeNull()
+    const generator = screen.getByRole('row', { name: /גנרטור/ })
+    expect(within(generator).getByRole('img', { name: 'חסר מסמך' })).toBeInTheDocument()
+    expect(within(generator).queryByRole('img', { name: /מחזור/ })).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'מסמכים' })).toBeNull()
     expect(within(expired).getByText('3')).toBeInTheDocument()   // cycles
     expect(overview.reports).toHaveBeenCalledWith(expect.objectContaining({ sort: 'end_date', page: 1, page_size: 25 }))
   })
