@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Provider } from 'react-redux'
 import { MemoryRouter } from 'react-router-dom'
@@ -326,6 +326,54 @@ describe('the pages of the cycles', () => {
     cleanup()
     renderPage(r, true, [current, past], 1)
     await waitFor(() => expect(screen.getAllByText('חסר מסמך')).toHaveLength(2))
+  })
+
+  it('edits the dates of the current cycle together with the details', async () => {
+    renderPage(active, true, [current, previous])
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'עריכה' }))
+    const end = screen.getByLabelText(/תאריך סיום/)
+    expect(screen.getByLabelText(/תאריך התחלה/)).toHaveValue('2026-02-01')
+    const save = screen.getByRole('button', { name: 'שמירת שינויים' })
+    fireEvent.change(end, { target: { value: '2026-01-15' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('לפני תאריך ההתחלה')
+    expect(save).toBeDisabled()
+    fireEvent.change(end, { target: { value: '2026-03-20' } })
+    reports.updateCycle.mockResolvedValue({})
+    await u.click(save)
+    expect(reports.updateCycle).toHaveBeenCalledWith(9, 11, 2, { end_date: '2026-03-20' })
+    expect(reports.update).not.toHaveBeenCalled()                  // nothing of the report itself changed
+    await waitFor(() => expect(screen.queryByLabelText(/תאריך סיום/)).toBeNull())
+  })
+
+  it('when the details are refused after the dates were saved, a retry sends only the details', async () => {
+    renderPage(active, true, [current, previous])
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'עריכה' }))
+    fireEvent.change(screen.getByLabelText(/תאריך התחלה/), { target: { value: '2026-02-02' } })
+    await u.type(screen.getByRole('textbox', { name: /שם/ }), ' א')
+    reports.updateCycle.mockResolvedValue({})
+    reports.update.mockRejectedValueOnce({ response: { data: { detail: { code: 'name_too_long' } } } })
+    await u.click(screen.getByRole('button', { name: 'שמירת שינויים' }))
+    expect(await screen.findByText('השם ארוך מדי.')).toBeInTheDocument()
+    expect(screen.getByLabelText(/תאריך התחלה/)).toHaveValue('2026-02-02')
+    reports.update.mockResolvedValue(active)
+    await u.click(screen.getByRole('button', { name: 'שמירת שינויים' }))
+    await waitFor(() => expect(reports.update).toHaveBeenCalledTimes(2))
+    expect(reports.updateCycle).toHaveBeenCalledTimes(1)
+  })
+
+  it('a cycle without an end date keeps it closed, and preparation has no dates yet', async () => {
+    renderPage({ ...active, tracking_stopped_at: '2026-02-10T08:00:00Z', current_cycle: { ...current, end_date: null } })
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'עריכה' }))
+    expect(screen.getByLabelText(/תאריך סיום/)).toBeDisabled()
+    expect(screen.getByText(/נקבע דרך חידוש מעקב/)).toBeInTheDocument()
+    cleanup()
+    renderPage(report())
+    await u.click(await screen.findByRole('button', { name: 'עריכה' }))
+    expect(screen.getByText(/ייקבעו בהשלמת ההגדרה/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/תאריך סיום/)).toBeNull()
   })
 
   it('a report in preparation has no documents section', async () => {
