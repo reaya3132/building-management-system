@@ -92,8 +92,8 @@ export default function TaskBoard() {
   }, [me?.id, me?.role])
   const [groupBy, setGroupBy] = useState<'status' | 'label'>('status')
   const [includeArchived, setIncludeArchived] = useState(false)
-  // Not persisted: the board always opens on all tasks.
-  const [todayOnly, setTodayOnly] = useState(false)
+  // Not persisted: the board always opens on today's tasks; pressing the toggle shows all.
+  const [todayOnly, setTodayOnly] = useState(true)
   const [draggedTask, setDraggedTask] = useState<Task | null>(null)
   const [draggedOverKey, setDraggedOverKey] = useState<string | null>(null)
   const [updatingId, setUpdatingId] = useState<number | null>(null)

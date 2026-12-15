@@ -77,6 +77,8 @@ const renderAs = (me: object) =>
   )
 
 const openTask = async () => {
+  // The board opens on today's tasks; this undated task shows once released.
+  await userEvent.click(await screen.findByRole('button', { name: 'משימות להיום' }))
   await userEvent.click(await screen.findByText(TASK.title))
 }
 

@@ -1,7 +1,7 @@
 /**
- * TaskBoard "today" toggle: the board opens on all tasks; pressing it keeps only
- * tasks that occur today (recurring and multi-day included), without overdue
- * tasks from earlier days.
+ * TaskBoard "today" toggle: the board opens pressed, keeping only tasks that
+ * occur today (recurring and multi-day included), without overdue
+ * tasks from earlier days; pressing it shows all tasks.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
@@ -90,40 +90,38 @@ describe('TaskBoard today filter', () => {
     vi.useRealTimers()
   })
 
-  it('opens on all tasks', async () => {
+  it('opens pressed, on only the tasks occurring today', async () => {
     renderBoard()
-    for (const { title } of currentTasks) {
-      expect(await screen.findByText(title, { selector: 'p' })).toBeTruthy()
-    }
-    expect(screen.getByRole('button', { name: 'משימות להיום' }).getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('shows only tasks occurring today, and restores all tasks', async () => {
-    renderBoard()
-    await toggleToday()
-
     for (const { title } of TODAY_TASKS) {
-      expect(screen.getByText(title, { selector: 'p.font-medium' })).toBeTruthy()
+      expect(await screen.findByText(title, { selector: 'p.font-medium' })).toBeTruthy()
     }
     for (const { title } of OTHER_TASKS) {
       expect(screen.queryByText(title)).toBeNull()
     }
+    expect(screen.getByRole('button', { name: 'משימות להיום' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('shows all tasks when released, and only today again when pressed', async () => {
+    renderBoard()
+    await toggleToday()
+    for (const { title } of currentTasks) {
+      expect(await screen.findByText(title, { selector: 'p' })).toBeTruthy()
+    }
+    expect(screen.getByRole('button', { name: 'משימות להיום' }).getAttribute('aria-pressed')).toBe('false')
 
     await toggleToday()
-    expect(screen.getByText('באיחור מאתמול')).toBeTruthy()
+    expect(screen.queryByText('באיחור מאתמול')).toBeNull()
   })
 
   it("shows today's occurrence time on a recurring task", async () => {
     currentTasks = [TODAY_TASKS[3]]
     renderBoard()
-    await toggleToday()
-    expect(screen.getByText('15:00–16:00')).toBeTruthy()
+    expect(await screen.findByText('15:00–16:00')).toBeTruthy()
   })
 
   it('says so when there is nothing today', async () => {
     currentTasks = OTHER_TASKS
     renderBoard()
-    await toggleToday()
-    expect(screen.getByRole('status').textContent).toBe('אין משימות להיום')
+    expect((await screen.findByRole('status')).textContent).toBe('אין משימות להיום')
   })
 })
