@@ -82,11 +82,18 @@ export default function TaskBoard() {
   const [labels, setLabels] = useState<TaskLabelType[]>([])
   const [users, setUsers] = useState<UserForTask[]>([])
   const [loading, setLoading] = useState(true)
-  const [filterUserId, setFilterUserId] = useState<number | null>(null)
+  // Like the calendar: an Admin starts on their own tasks and can pick "הכל".
+  const [filterUserId, setFilterUserId] = useState<number | null>(isAdmin ? me?.id ?? null : null)
+  const didInitFilterRef = useRef(me?.id != null)
+  useEffect(() => {
+    if (didInitFilterRef.current || me?.id == null) return
+    didInitFilterRef.current = true
+    if (me.role === 'Admin') setFilterUserId(me.id)
+  }, [me?.id, me?.role])
   const [groupBy, setGroupBy] = useState<'status' | 'label'>('status')
   const [includeArchived, setIncludeArchived] = useState(false)
-  // Not persisted: the board always opens on all tasks.
-  const [todayOnly, setTodayOnly] = useState(false)
+  // Not persisted: the board always opens on today's tasks; pressing the toggle shows all.
+  const [todayOnly, setTodayOnly] = useState(true)
   const [draggedTask, setDraggedTask] = useState<Task | null>(null)
   const [draggedOverKey, setDraggedOverKey] = useState<string | null>(null)
   const [updatingId, setUpdatingId] = useState<number | null>(null)
@@ -404,7 +411,7 @@ export default function TaskBoard() {
   if (isAdmin && filterUserId) {
     activeFilters.push({
       key: 'user',
-      label: `משתמש: ${users.find((u) => u.id === filterUserId)?.full_name ?? filterUserId}`,
+      label: `משתמש: ${users.find((u) => u.id === filterUserId)?.full_name ?? (filterUserId === me?.id ? me.full_name : filterUserId)}`,
       onRemove: () => setFilterUserId(null),
     })
   }
