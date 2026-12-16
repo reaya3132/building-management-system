@@ -1,17 +1,13 @@
-import React from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard,
   FolderOpen,
   BarChart3,
-  Users,
   Settings,
-  Menu,
   X,
   ChevronLeft,
   ChevronRight,
-  Home,
   FileText,
   Building2,
   UserCog,
@@ -24,7 +20,10 @@ import {
   SlidersHorizontal,
   Wallet,
   Scale,
-  ListChecks
+  ListChecks,
+  Moon,
+  Sun,
+  type LucideIcon
 } from 'lucide-react'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useInventorySettings } from '../../contexts/InventorySettingsContext'
@@ -39,9 +38,11 @@ import { Logo } from './Logo'
 interface NavigationItem {
   name: string
   href: string
-  icon: React.ComponentType<{ className?: string }>
+  icon: LucideIcon
   description: string
   adminOnly?: boolean
+  /** Listed under the "כללי" heading instead of "תפריט". */
+  general?: boolean
   /** Shown when the user has any permission on the resource (or on any of the list),
    *  or holds the project role (e.g. ProjectManager) in at least one project. */
   permission?: { resource: string | string[]; projectRole?: string }
@@ -143,6 +144,7 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
   {
     name: 'היסטורית פעילות',
     href: '/audit-logs',
+    general: true,
     icon: Activity,
     description: 'מעקב אחר כל הפעולות במערכת',
     permission: { resource: 'audit_log' }
@@ -150,6 +152,7 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
   {
     name: 'ניהול מנהלים',
     href: '/admin-management',
+    general: true,
     icon: UserCog,
     description: 'ניהול מנהלי מערכת נוספים',
     adminOnly: true
@@ -157,6 +160,7 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
   {
     name: 'ניהול משתמשים',
     href: '/users',
+    general: true,
     icon: UserCog,
     description: 'ניהול משתמשי המערכת והרשאות',
     adminOnly: true
@@ -164,6 +168,7 @@ const ALL_NAVIGATION_ITEMS: NavigationItem[] = [
   {
     name: 'הגדרות',
     href: '/settings',
+    general: true,
     icon: Settings,
     description: 'אזור אישי, הגדרות מערכת ומשתמש'
   }
@@ -202,7 +207,32 @@ export function navBadge(href: string, notificationUnread: number): string | nul
   return null
 }
 
-export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
+const itemClass = (isActive: boolean, isCollapsed = false) => cn(
+  "w-full flex items-center gap-3 px-3 py-1.5 rounded-full text-[15px] font-normal transition-colors duration-200",
+  isCollapsed && "justify-center",
+  isActive
+    ? "bg-blue-50 dark:bg-blue-400/10 text-blue-700 dark:text-blue-300 font-medium"
+    : "text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white"
+)
+
+function SectionTitle({ title, isCollapsed }: { title: string; isCollapsed: boolean }) {
+  if (isCollapsed) return <div className="mx-3 my-2 border-t border-gray-200 dark:border-gray-700" />
+  return (
+    <div className="px-3 pt-5 first:pt-2 pb-1 text-xs font-semibold tracking-wider text-gray-600 dark:text-gray-400">
+      {title}
+    </div>
+  )
+}
+
+interface SidebarNavProps {
+  isCollapsed?: boolean
+  /** Touch screens have no hover, so the settings buttons are always shown. */
+  isMobile?: boolean
+  onNavigate?: () => void
+}
+
+/** The menu itself, shared by the desktop and the mobile sidebar. */
+function SidebarNav({ isCollapsed = false, isMobile = false, onNavigate }: SidebarNavProps) {
   const location = useLocation()
   const { theme, toggleTheme } = useTheme()
   const me = useSelector((state: RootState) => state.auth.me)
@@ -213,7 +243,101 @@ export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
   const navigationItems = filterNavigationItems(ALL_NAVIGATION_ITEMS, me?.role, permissions, projectRoles)
     .map(item => item.href === '/inventory' ? { ...item, onSettingsClick: openInventorySettings } : item)
 
+  const renderItem = (item: NavigationItem) => {
+    const isActive = location.pathname === item.href || (item.href !== '/' && location.pathname.startsWith(item.href + '/'))
+    const Icon = item.icon
+    const badge = navBadge(item.href, notificationUnread)
+    const settingsActive = item.settingsHref ? location.pathname.startsWith(item.settingsHref) : false
+    const hasSettings = !isCollapsed && Boolean(item.settingsHref || item.onSettingsClick)
 
+    const settingsClass = cn(
+      "absolute left-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-full transition-all",
+      !isMobile && !settingsActive && "opacity-0 group-hover/nav:opacity-100 focus-visible:opacity-100",
+      isActive
+        ? cn("text-blue-400 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-400/20", settingsActive && "bg-blue-100 dark:bg-blue-400/20")
+        : "text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700"
+    )
+
+    return (
+      <div key={item.name} className="relative group/nav">
+        <Link
+          to={item.href}
+          onClick={onNavigate}
+          title={isCollapsed ? `${item.name} – ${item.description}` : item.description}
+          className={cn(itemClass(isActive, isCollapsed), hasSettings && "pl-9")}
+        >
+          {/* The count grows outwards from the icon corner: it hides no icon and shifts no name. */}
+          <span className="relative flex-shrink-0">
+            <Icon className="w-5 h-5" strokeWidth={1.5} />
+            {badge && (
+              <span className="absolute -top-1.5 left-3 min-w-[0.95rem] h-[0.95rem] px-1 flex items-center justify-center rounded-full bg-blue-600 text-white text-[9px] leading-none font-medium ring-2 ring-white dark:ring-gray-900">
+                {badge}
+              </span>
+            )}
+          </span>
+          {!isCollapsed && <span className="flex-1 min-w-0 truncate">{item.name}</span>}
+        </Link>
+
+        {hasSettings && item.onSettingsClick && (
+          <button
+            onClick={() => { item.onSettingsClick!(); onNavigate?.() }}
+            title={`הגדרות ${item.name}`}
+            className={settingsClass}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {hasSettings && !item.onSettingsClick && item.settingsHref && (
+          <Link
+            to={item.settingsHref}
+            onClick={onNavigate}
+            title={`הגדרות ${item.name}`}
+            className={settingsClass}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+          </Link>
+        )}
+      </div>
+    )
+  }
+
+  const ThemeIcon = theme === 'dark' ? Sun : Moon
+  const themeLabel = theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'
+
+  return (
+    <nav className="flex-1 min-h-0 px-3 py-1 space-y-0.5 overflow-y-auto">
+      <SectionTitle title="תפריט" isCollapsed={isCollapsed} />
+      {navigationItems.filter(item => !item.general).map(renderItem)}
+
+      <SectionTitle title="כללי" isCollapsed={isCollapsed} />
+      {navigationItems.filter(item => item.general).map(renderItem)}
+
+      <a
+        href="/guide"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="פתח מדריך למשתמש"
+        className={itemClass(false, isCollapsed)}
+      >
+        <BookOpen className="w-5 h-5 flex-shrink-0" strokeWidth={1.5} />
+        {!isCollapsed && <span>מדריך למשתמש</span>}
+      </a>
+
+      <button
+        type="button"
+        onClick={toggleTheme}
+        title={themeLabel}
+        className={itemClass(false, isCollapsed)}
+      >
+        <ThemeIcon className="w-5 h-5 flex-shrink-0" strokeWidth={1.5} />
+        {!isCollapsed && <span>{themeLabel}</span>}
+      </button>
+    </nav>
+  )
+}
+
+export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
   return (
     <motion.aside
       initial={false}
@@ -222,51 +346,9 @@ export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
       className="fixed right-0 top-0 h-screen bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-700 flex flex-col z-30"
     >
       {/* Header */}
-      <div className="p-4 border-b border-gray-200 dark:border-gray-700">
+      <div className="px-4 py-2 border-b border-gray-200 dark:border-gray-700">
         <div className="flex items-center justify-between">
-          <AnimatePresence>
-            {!isCollapsed ? (
-              <motion.div
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -20 }}
-                transition={{ duration: 0.2 }}
-                className="flex items-center gap-2"
-              >
-                <Logo size="lg" showText={true} />
-                <a
-                  href="/guide"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="פתח מדריך למשתמש"
-                  className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-200 dark:hover:bg-blue-800/60 transition-colors whitespace-nowrap"
-                >
-                  <BookOpen className="w-3 h-3" />
-                  מדריך
-                </a>
-              </motion.div>
-            ) : (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                className="flex flex-col items-center gap-1"
-              >
-                <Logo size="lg" showText={false} collapsed={true} />
-                <a
-                  href="/guide"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="פתח מדריך למשתמש"
-                  className="w-7 h-7 flex items-center justify-center rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-800/60 transition-colors"
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                </a>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
+          <Logo size="lg" showText={!isCollapsed} collapsed={isCollapsed} />
           <button
             onClick={onToggle}
             className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
@@ -280,120 +362,7 @@ export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
         </div>
       </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
-        {navigationItems.map((item) => {
-          const isActive = location.pathname === item.href || (item.href !== '/' && location.pathname.startsWith(item.href + '/'))
-          const Icon = item.icon
-
-          const settingsActive = item.settingsHref ? location.pathname.startsWith(item.settingsHref) : false
-
-          return (
-            <div key={item.name} className="relative group/nav">
-              <Link
-                to={item.href}
-                className={cn(
-                  "flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200",
-                  isActive
-                    ? "bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
-                    : "text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800",
-                  !isCollapsed && (item.settingsHref || item.onSettingsClick) ? "pr-3 pl-8" : ""
-                )}
-              >
-                <span className="relative flex-shrink-0">
-                  <Icon className={cn(
-                    "w-5 h-5",
-                    isActive ? "text-blue-600 dark:text-blue-400" : "text-gray-500 dark:text-gray-400"
-                  )} />
-                  {navBadge(item.href, notificationUnread) && (
-                    <span className="absolute -top-1 -left-1 min-w-[1.25rem] h-5 px-1 flex items-center justify-center rounded-full bg-red-500 text-white text-xs font-medium">
-                      {navBadge(item.href, notificationUnread)}
-                    </span>
-                  )}
-                </span>
-
-                <AnimatePresence>
-                  {!isCollapsed && (
-                    <motion.div
-                      initial={{ opacity: 0, x: 10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: 10 }}
-                      transition={{ duration: 0.2 }}
-                      className="flex-1 min-w-0"
-                    >
-                      <div className="font-medium">{item.name}</div>
-                      <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                        {item.description}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </Link>
-
-              {!isCollapsed && item.onSettingsClick && (
-                <button
-                  onClick={item.onSettingsClick}
-                  title={`הגדרות ${item.name}`}
-                  className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md transition-all text-gray-400 dark:text-gray-500 opacity-0 group-hover/nav:opacity-100 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                </button>
-              )}
-
-              {!isCollapsed && !item.onSettingsClick && item.settingsHref && (
-                <Link
-                  to={item.settingsHref}
-                  title={`הגדרות ${item.name}`}
-                  className={cn(
-                    "absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md transition-all",
-                    settingsActive
-                      ? "text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-900/30"
-                      : "text-gray-400 dark:text-gray-500 opacity-0 group-hover/nav:opacity-100 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700"
-                  )}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                </Link>
-              )}
-            </div>
-          )
-        })}
-      </nav>
-
-      {/* Footer */}
-      <div className="p-4 border-t border-gray-200 dark:border-gray-700">
-        <AnimatePresence>
-          {!isCollapsed && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-3"
-            >
-              {/* Theme Toggle */}
-              <button
-                onClick={toggleTheme}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
-              >
-                <div className="w-5 h-5 flex-shrink-0">
-                  {theme === 'dark' ? (
-                    <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 2a1 1 0 011 1v1a1 1 0 11-2 0V3a1 1 0 011-1zm4 8a4 4 0 11-8 0 4 4 0 018 0zm-.464 4.95l.707.707a1 1 0 001.414-1.414l-.707-.707a1 1 0 00-1.414 1.414zm2.12-10.607a1 1 0 010 1.414l-.706.707a1 1 0 11-1.414-1.414l.707-.707a1 1 0 011.414 0zM17 11a1 1 0 100-2h-1a1 1 0 100 2h1zm-7 4a1 1 0 011 1v1a1 1 0 11-2 0v-1a1 1 0 011-1zM5.05 6.464A1 1 0 106.465 5.05l-.708-.707a1 1 0 00-1.414 1.414l.707.707zm1.414 8.486l-.707.707a1 1 0 01-1.414-1.414l.707-.707a1 1 0 011.414 1.414zM4 11a1 1 0 100-2H3a1 1 0 000 2h1z" clipRule="evenodd" />
-                    </svg>
-                  ) : (
-                    <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z" />
-                    </svg>
-                  )}
-                </div>
-                <span className="text-sm font-medium">
-                  {theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'}
-                </span>
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+      <SidebarNav isCollapsed={isCollapsed} />
     </motion.aside>
   )
 }
@@ -404,16 +373,6 @@ interface MobileSidebarProps {
 }
 
 export function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
-  const location = useLocation()
-  const { theme, toggleTheme } = useTheme()
-  const me = useSelector((state: RootState) => state.auth.me)
-  const notificationUnread = useNotificationUnread()
-  const permissions = useSelector((state: RootState) => state.permissions.permissions)
-  const projectRoles = useSelector((state: RootState) => state.permissions.projectRoles ?? NO_PROJECT_ROLES)
-  const { open: openInventorySettings } = useInventorySettings()
-  const navigationItems = filterNavigationItems(ALL_NAVIGATION_ITEMS, me?.role, permissions, projectRoles)
-    .map(item => item.href === '/inventory' ? { ...item, onSettingsClick: openInventorySettings } : item)
-
   return (
     <AnimatePresence>
       {isOpen && (
@@ -426,30 +385,18 @@ export function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
             className="fixed inset-0 bg-black/50 z-40 lg:hidden"
             onClick={onClose}
           />
-          
+
           {/* Sidebar */}
           <motion.aside
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ duration: 0.3, ease: 'easeInOut' }}
-            className="fixed inset-y-0 right-0 w-80 bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-700 z-50 lg:hidden"
+            className="fixed inset-y-0 right-0 w-80 flex flex-col bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-700 z-50 lg:hidden"
           >
-            <div className="p-4 border-b border-gray-200 dark:border-gray-700">
+            <div className="px-4 py-2 border-b border-gray-200 dark:border-gray-700">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Logo size="lg" showText={true} />
-                  <a
-                    href="/guide"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="פתח מדריך למשתמש"
-                    className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-200 dark:hover:bg-blue-800/60 transition-colors whitespace-nowrap"
-                  >
-                    <BookOpen className="w-3 h-3" />
-                    מדריך
-                  </a>
-                </div>
+                <Logo size="lg" showText={true} />
                 <button
                   onClick={onClose}
                   className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
@@ -459,96 +406,7 @@ export function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
               </div>
             </div>
 
-            <nav className="flex-1 p-4 space-y-2">
-              {navigationItems.map((item) => {
-                const isActive = location.pathname === item.href || (item.href !== '/' && location.pathname.startsWith(item.href + '/'))
-                const Icon = item.icon
-
-                const settingsActive = item.settingsHref ? location.pathname.startsWith(item.settingsHref) : false
-
-                return (
-                  <div key={item.name} className="relative group/nav">
-                    <Link
-                      to={item.href}
-                      onClick={onClose}
-                      className={cn(
-                        "flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200",
-                        isActive
-                          ? "bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
-                          : "text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800",
-                        (item.settingsHref || item.onSettingsClick) ? "pl-8" : ""
-                      )}
-                    >
-                      <span className="relative flex-shrink-0">
-                        <Icon className={cn(
-                          "w-5 h-5",
-                          isActive ? "text-blue-600 dark:text-blue-400" : "text-gray-500 dark:text-gray-400"
-                        )} />
-                        {navBadge(item.href, notificationUnread) && (
-                          <span className="absolute -top-1 -left-1 min-w-[1.25rem] h-5 px-1 flex items-center justify-center rounded-full bg-red-500 text-white text-xs font-medium">
-                            {navBadge(item.href, notificationUnread)}
-                          </span>
-                        )}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-medium">{item.name}</div>
-                        <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                          {item.description}
-                        </div>
-                      </div>
-                    </Link>
-
-                    {item.onSettingsClick && (
-                      <button
-                        onClick={() => { item.onSettingsClick!(); onClose() }}
-                        title={`הגדרות ${item.name}`}
-                        className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md transition-colors text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700"
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-
-                    {!item.onSettingsClick && item.settingsHref && (
-                      <Link
-                        to={item.settingsHref}
-                        onClick={onClose}
-                        title={`הגדרות ${item.name}`}
-                        className={cn(
-                          "absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md transition-colors",
-                          settingsActive
-                            ? "text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-900/30"
-                            : "text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700"
-                        )}
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                      </Link>
-                    )}
-                  </div>
-                )
-              })}
-            </nav>
-
-            <div className="p-4 border-t border-gray-200 dark:border-gray-700">
-              <button
-                onClick={toggleTheme}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
-              >
-                <div className="w-5 h-5 flex-shrink-0">
-                  {theme === 'dark' ? (
-                    <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 2a1 1 0 011 1v1a1 1 0 11-2 0V3a1 1 0 011-1zm4 8a4 4 0 11-8 0 4 4 0 018 0zm-.464 4.95l.707.707a1 1 0 001.414-1.414l-.707-.707a1 1 0 00-1.414 1.414zm2.12-10.607a1 1 0 010 1.414l-.706.707a1 1 0 11-1.414-1.414l.707-.707a1 1 0 011.414 0zM17 11a1 1 0 100-2h-1a1 1 0 100 2h1zm-7 4a1 1 0 011 1v1a1 1 0 11-2 0v-1a1 1 0 011-1zM5.05 6.464A1 1 0 106.465 5.05l-.708-.707a1 1 0 00-1.414 1.414l.707.707zm1.414 8.486l-.707.707a1 1 0 01-1.414-1.414l.707-.707a1 1 0 011.414 1.414zM4 11a1 1 0 100-2H3a1 1 0 000 2h1z" clipRule="evenodd" />
-                    </svg>
-                  ) : (
-                    <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                      <path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z" />
-                    </svg>
-                  )}
-                </div>
-                <span className="text-sm font-medium">
-                  {theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'}
-                </span>
-              </button>
-            </div>
+            <SidebarNav isMobile onNavigate={onClose} />
           </motion.aside>
         </>
       )}
