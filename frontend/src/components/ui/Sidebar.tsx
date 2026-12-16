@@ -38,7 +38,7 @@ import { Logo } from './Logo'
 interface NavigationItem {
   name: string
   href: string
-  icon: React.ComponentType<{ className?: string }>
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>
   description: string
   adminOnly?: boolean
   /** Listed under the "כללי" heading instead of "תפריט". */
