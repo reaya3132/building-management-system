@@ -1,4 +1,3 @@
-import React from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useLocation } from 'react-router-dom'
 import {
@@ -23,7 +22,8 @@ import {
   Scale,
   ListChecks,
   Moon,
-  Sun
+  Sun,
+  type LucideIcon
 } from 'lucide-react'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useInventorySettings } from '../../contexts/InventorySettingsContext'
@@ -38,7 +38,7 @@ import { Logo } from './Logo'
 interface NavigationItem {
   name: string
   href: string
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>
+  icon: LucideIcon
   description: string
   adminOnly?: boolean
   /** Listed under the "כללי" heading instead of "תפריט". */
